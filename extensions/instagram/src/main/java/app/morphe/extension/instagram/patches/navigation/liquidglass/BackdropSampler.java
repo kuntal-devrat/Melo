@@ -39,6 +39,7 @@ final class BackdropSampler {
     private final int[] pixels = new int[24 * 4];
     private final int[] location = new int[2];
     private long lastRequest;
+    private long pausedUntil;
     private boolean inFlight;
 
     BackdropSampler(View anchor, Listener listener) {
@@ -46,16 +47,23 @@ final class BackdropSampler {
         this.listener = listener;
     }
 
+    /** Avoids GPU readbacks while switching tabs. */
+    void pause(long ms) {
+        long until = SystemClock.uptimeMillis() + ms;
+        if (until > pausedUntil) pausedUntil = until;
+    }
+
     /** Samples the strip of height {@code stripHeight} above {@code pillInAnchor}, rate limited. */
     void maybeSample(Rect pillInAnchor, int stripHeight) {
-        if (SystemClock.uptimeMillis() - lastRequest < INTERVAL_MS) return;
+        long now = SystemClock.uptimeMillis();
+        if (now < pausedUntil || now - lastRequest < INTERVAL_MS) return;
         sampleNow(pillInAnchor, stripHeight);
     }
 
     /** Samples now. False if it couldn't yet: a copy is still in flight. */
     boolean sampleNow(Rect pillInAnchor, int stripHeight) {
         long now = SystemClock.uptimeMillis();
-        if (inFlight) return false;
+        if (now < pausedUntil || inFlight) return false;
         Window window = windowOf(anchor.getContext());
         if (window == null || !anchor.isAttachedToWindow()) return true;
 

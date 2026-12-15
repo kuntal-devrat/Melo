@@ -49,6 +49,7 @@ import app.morphe.extension.instagram.constants.Constants;
 import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.patches.devFlags.RecommendedFlags;
 import app.morphe.extension.instagram.patches.devFlags.Flag;
+import app.morphe.extension.instagram.patches.navigation.GlassNavigationBar;
 import app.morphe.extension.instagram.settings.preference.RecommendedFlagsScreen;
 import app.morphe.extension.instagram.settings.preference.widgets.RecommendedFlagPreference;
 import app.morphe.extension.instagram.settings.preference.Helper;
@@ -268,16 +269,20 @@ public final class SettingsActivity {
 
         @SuppressLint("ResourceType")
         private void createLayout(String displayTitle, boolean isRootSettings) {
+            boolean glass = GlassNavigationBar.isEffectsActive();
             root = new FrameLayout(activity);
             root.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
 
-            LinearLayout page = new LinearLayout(activity);
-            page.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout page = new FrameLayout(activity);
             page.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
             root.addView(page, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
             ));
+
+            LinearLayout body = new LinearLayout(activity);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
 
             InstagramPreferenceStyle.applySystemBarStyle(activity);
 
@@ -286,7 +291,9 @@ public final class SettingsActivity {
             toolbar.setOrientation(LinearLayout.HORIZONTAL);
             toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
             toolbar.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
-            toolbar.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
+            if (!glass) {
+                toolbar.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
+            }
 
             int toolbarPadding = InstagramPreferenceStyle.dp(activity, 15);
             toolbar.setPadding(toolbarPadding, InstagramPreferenceStyle.dp(activity, 10), toolbarPadding, InstagramPreferenceStyle.dp(activity, 8));
@@ -321,7 +328,7 @@ public final class SettingsActivity {
                     1.0f
             );
             titleParams.gravity = android.view.Gravity.CENTER_VERTICAL;
-            titleParams.setMarginStart(InstagramPreferenceStyle.dp(activity, 7));
+            titleParams.setMarginStart(InstagramPreferenceStyle.dp(activity, glass ? 12 : 7));
             titleTextView.setLayoutParams(titleParams);
             titleTextView.setTextColor(InstagramPreferenceStyle.primaryTextColor());
 
@@ -355,9 +362,6 @@ public final class SettingsActivity {
             customContainer.setOrientation(LinearLayout.VERTICAL);
             customContainer.setBackgroundColor(Color.TRANSPARENT);
 
-            page.addView(toolbar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, InstagramPreferenceStyle.dp(activity, 70)));
-            page.addView(customContainer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
             // ---------- Content ----------
             contentFrame = new FrameLayout(activity);
             contentFrame.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
@@ -371,17 +375,41 @@ public final class SettingsActivity {
             ));
 
             noResultsOverlay = InstagramSearchStyle.createNoResultsView(activity);
+            if (glass) {
+                noResultsOverlay.setPadding(0, InstagramPreferenceStyle.dp(activity, 70), 0, 0);
+            }
             noResultsOverlay.setVisibility(View.GONE);
             contentFrame.addView(noResultsOverlay, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
             ));
 
-            page.addView(contentFrame, new LinearLayout.LayoutParams(
+            body.addView(customContainer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            body.addView(contentFrame, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     0,
                     1f
             ));
+
+            int toolbarHeight = InstagramPreferenceStyle.dp(activity, 70);
+            FrameLayout.LayoutParams bodyParams = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+            );
+            if (!glass) {
+                bodyParams.topMargin = toolbarHeight;
+            }
+            page.addView(body, bodyParams);
+
+            FrameLayout.LayoutParams toolbarParams = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    toolbarHeight,
+                    android.view.Gravity.TOP
+            );
+            page.addView(toolbar, toolbarParams);
+            if (glass) {
+                GlassNavigationBar.attachSettingsHeaderBlur(page, body, toolbar);
+            }
 
             chromeOverlay = new FrameLayout(activity);
             root.addView(chromeOverlay, new FrameLayout.LayoutParams(
@@ -398,6 +426,9 @@ public final class SettingsActivity {
                     InstagramPreferenceStyle.dp(activity, 16),
                     0
             );
+            if (glass) {
+                GlassNavigationBar.styleSettingsBackButton(backButton);
+            }
             backButton.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
@@ -888,7 +919,9 @@ public final class SettingsActivity {
                 }
             }
             if (listView != null) {
-                listView.setPadding(0, InstagramPreferenceStyle.dp(context, 10), 0, InstagramPreferenceStyle.dp(context, 10));
+                int topPad = InstagramPreferenceStyle.dp(
+                        context, GlassNavigationBar.isEffectsActive() ? 76 : 10);
+                listView.setPadding(0, topPad, 0, InstagramPreferenceStyle.dp(context, 10));
                 listView.setClipToPadding(false);
                 listView.setDivider(null);
                 listView.setDividerHeight(0);
@@ -970,8 +1003,11 @@ public final class SettingsActivity {
                         listView.addHeaderView(searchEntryView, null, false);
                         searchEntryAdded = true;
                     }
+                    int topPad = GlassNavigationBar.isEffectsActive()
+                            ? (state.searchMode ? 76 : 70)
+                            : (state.searchMode ? 10 : 0);
                     listView.setPadding(0,
-                            InstagramPreferenceStyle.dp(context, state.searchMode ? 10 : 0),
+                            InstagramPreferenceStyle.dp(context, topPad),
                             0, InstagramPreferenceStyle.dp(context, 10));
                 }
                 screen.bind(listView);

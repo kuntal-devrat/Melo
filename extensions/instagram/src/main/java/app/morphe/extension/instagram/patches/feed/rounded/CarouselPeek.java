@@ -8,6 +8,7 @@
 package app.morphe.extension.instagram.patches.feed.rounded;
 
 import android.app.Activity;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -28,6 +29,7 @@ public final class CarouselPeek {
     static final String VIDEO_PAGE = "carousel_video_media_group";
     static final float INSET = 12, GAP = 8, PEEK = 16;
     static final int PAGER_DEPTH = 6;
+    private static final long DECOR_SCAN_COOLDOWN_MS = 350L;
 
     private static final Map<View, Before> pagers = new WeakHashMap<>();
     private static final Map<View, Boolean> pages = new WeakHashMap<>();
@@ -36,6 +38,7 @@ public final class CarouselPeek {
     private static final Map<Class<?>, Pager> kinds = new WeakHashMap<>();
     private static volatile int cachedId;
     private static volatile int cachedVideoId;
+    private static long lastDecorScanAt;
 
     private static final class Before {
         final float spacing;
@@ -120,7 +123,22 @@ public final class CarouselPeek {
         return Boolean.TRUE.equals(SharedPref.getBooleanPref(Settings.CAROUSEL_PEEK));
     }
 
-    static void register() {
+    static boolean isEmpty() {
+        return pagers.isEmpty() && pages.isEmpty();
+    }
+
+    static void tryAttach(View frame) {
+        try {
+            if (!wanted() || frame == null) return;
+            ViewGroup pager = pagerOf(frame);
+            if (pager != null) {
+                peek(pager, frame.getResources().getDisplayMetrics().density);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void register() {
         RoundedViewWatcher.register(MEMBER);
     }
 
@@ -196,7 +214,6 @@ public final class CarouselPeek {
             child.setPivotY(middle);
             child.setScaleX(scale);
             child.setScaleY(scale);
-            changed = true;
         }
         return changed;
     }
@@ -211,10 +228,9 @@ public final class CarouselPeek {
         }
     }
 
-    private static boolean refreshKnown() {
-        boolean changed = false;
+    static void refreshKnown() {
         for (View pagerView : new ArrayList<>(known.keySet())) {
-            if (pagerView == null) continue;
+            if (pagerView == null || !pagerView.isAttachedToWindow() || !pagerView.isShown()) continue;
             try {
                 Pager methods = kind(pagerView);
                 if (methods == null) continue;
@@ -236,12 +252,10 @@ public final class CarouselPeek {
                     child.setPivotY(middle);
                     child.setScaleX(scale);
                     child.setScaleY(scale);
-                    changed = true;
                 }
             } catch (Throwable ignored) {
             }
         }
-        return changed;
     }
 
     private static void putBack() {
@@ -270,14 +284,25 @@ public final class CarouselPeek {
 
     private static final RoundedViewWatcher.Member MEMBER = new RoundedViewWatcher.Member() {
         @Override
+        public boolean active() {
+            return wanted() || !isEmpty();
+        }
+
+        @Override
         public boolean preDraw(Activity activity, boolean laidOut) {
             boolean changed = false;
             try {
                 if (!wanted()) {
                     if (!pagers.isEmpty() || !pages.isEmpty()) putBack();
+                    lastDecorScanAt = 0L;
+                    RoundedViewWatcher.leave(activity, this);
                     return false;
                 }
-                if (!laidOut) return refreshKnown();
+                refreshKnown();
+                if (!laidOut) return false;
+                long now = SystemClock.uptimeMillis();
+                if (now - lastDecorScanAt < DECOR_SCAN_COOLDOWN_MS) return false;
+                lastDecorScanAt = now;
                 int id = resolveId(activity, PAGE, false);
                 if (id == 0) return false;
                 int video = resolveId(activity, VIDEO_PAGE, true);
@@ -300,7 +325,7 @@ public final class CarouselPeek {
         }
 
         private boolean walk(View view, int id, int video, float density, int[] budget) throws ReflectiveOperationException {
-            if (budget[0]-- <= 0) return false;
+            if (budget[0]-- <= 0 || view.getVisibility() == View.GONE) return false;
             if (view.getId() == id || (video != 0 && view.getId() == video)) {
                 ViewGroup pager = pagerOf(view);
                 return pager != null && peek(pager, density);

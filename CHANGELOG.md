@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.1.7-dev.1
+
+#### New Features
+- **Experimental Liquid Glass Suite** (`Melo Settings > Appearance > Liquid Glass navigation bar > Customize Liquid Glass > Experimental`):
+  - **Glass header buttons** & **White header wordmark** for translucent circular action buttons and crisp white Instagram branding
+  - **Glass Explore search bar**, **Glass extra headers** (Profile, Activity, Notifications, and floating Melo Settings header + search/back pill), and **Glass feed pills & chips**
+  - **Glass DM composer & thread header fade** with live `RenderNode` composer blur
+  - **Glass Story toolbar** with frosted icon circles and translucent reply pill on Story Viewer
+  - **Glass in modal screens** for secondary/modal activities and **Dialog glass** (`DialogGlassStyler`) for Melo/Piko dialogs
+  - **Ambient edge light** (`AmbientGlowDrawable`) projecting live screen-edge color glow around Reels and Story frames
+
+#### Improvements
+- **120 FPS scrolling & tab-switch optimization**: throttled and gated `RoundedViewWatcher`, `CarouselPeek`, and `StoryCorners` when idle or disabled, and eliminated per-frame `Paint` allocations in `EdgeBlurView` and `GlassCardDrawable`
+- **Smoother top/bottom edge blur (`EdgeBlurView`)**: fixed vertical sampling scale mismatch in `drawLevels()` that caused a lifted ring smear, softened fade ramps, and extended feather reach
+- **Settings organization**: grouped the new experimental Liquid Glass options under a collapsible **Experimental** section while keeping all toggles searchable
+
+#### Bug Fixes
+- **Reopened Comments sheet**: fixed blank/unmounted rows requiring manual scroll on reopen (`ensureCommentsMounted`)
+- **Explore header blur**: fixed missing glass backdrop when scroll position is at top (`scroll = 0`)
+- **Bottom sheets**: added multi-list tracking (`genericLists`), neutral `Button` glassing, `RecyclerView.ItemDecoration` fill tinting (fixes *About this story* inner cards), and custom `Paint`-backed drawable detection while keeping full-width headers/footers borderless
+
+#### Known Issues
+- **Account Switcher (`IgCdsBottomSheetFragment`)**: CDS `Dialog` window hook is included in this pre-release, though the Account Switcher sheet background is still not fixed on-device
+
 ## v0.1.6
 - Added **App lock** patch (`Melo Settings > Security`) with fingerprint, face, or screen lock authentication on launch/resume, configurable re-lock timeout (`Right away`, `1`, `5`, `15` min), and hidden recent-apps previews
 - Fixed **Custom color for Notes text & bubble** music Note playback button (`music_note_playback_button_compose_view`) and equalizer/accessory tinting when custom colors are active without first selecting a built-in Instagram preset (fixes `#1`)

@@ -5,6 +5,9 @@
 package app.morphe.extension.instagram.patches.navigation.liquidglass;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.res.Resources;
 import android.os.Build;
 import android.util.Log;
@@ -12,6 +15,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
+import java.lang.reflect.Field;
 import java.util.WeakHashMap;
 
 import app.morphe.extension.crimera.sharedPreference.SharedPref;
@@ -26,6 +30,10 @@ public final class LiquidGlassNavBar {
     public static final String TAG = "MeloLiquidGlass";
 
     private static final WeakHashMap<View, LiquidGlassController> installed = new WeakHashMap<>();
+    private static Field cdsDialogField;
+    private static boolean cdsDialogLookedUp;
+    private static Field fragmentViewField;
+    private static boolean fragmentViewLookedUp;
 
     private LiquidGlassNavBar() {
     }
@@ -74,16 +82,44 @@ public final class LiquidGlassNavBar {
         return SharedPref.getBooleanPref(Settings.GLASS_REELS_FULL_SCREEN);
     }
 
-    static boolean reelsClearGlass() {
-        return SharedPref.getBooleanPref(Settings.GLASS_REELS_CLEAR_GLASS);
-    }
-
     static boolean glassShareMenu() {
         return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU);
     }
 
     static boolean glassComments() {
         return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_COMMENTS);
+    }
+
+    static boolean glassOtherSheets() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_OTHER_SHEETS);
+    }
+
+    public static boolean glassModalSheets() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_MODAL_SHEETS);
+    }
+
+    static boolean glassExploreSearch() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_EXPLORE_SEARCH);
+    }
+
+    static boolean glassExtraHeaders() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_EXTRA_HEADERS);
+    }
+
+    static boolean glassDmThread() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_DM_THREAD);
+    }
+
+    static boolean glassStoryBar() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_STORY_BAR);
+    }
+
+    static boolean glassFeedPills() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_FEED_PILLS);
+    }
+
+    static boolean glassAmbientLight() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_AMBIENT_LIGHT);
     }
 
     /**
@@ -102,12 +138,105 @@ public final class LiquidGlassNavBar {
     public static void onMainActivityReady(Activity activity) {
         if (activity == null) return;
         try {
-            if (effectsActive()) ShareSheetGlass.watch(activity);
+            if (effectsActive()) {
+                ShareSheetGlass.watch(activity);
+                OverlayGlassController.watch(activity);
+                OverlayGlassController.rescanSoon(activity);
+            }
         } catch (Throwable t) {
             Log.e(TAG, "Failed to watch for share/comments sheets", t);
         }
         if (!barActive()) return;
         installTabBar(activity);
+    }
+
+    public static void onSecondaryActivityReady(Activity activity) {
+        if (activity == null || !effectsActive()) return;
+        try {
+            if (glassModalSheets()) ShareSheetGlass.watch(activity);
+            OverlayGlassController.watch(activity);
+            OverlayGlassController.rescanSoon(activity);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to watch modal activity sheets", t);
+        }
+    }
+
+    /**
+     * Hooks {@code IgCdsBottomSheetFragment.onStart()} so FoaCdsContainer sheets hosted in a
+     * separate Dialog window (such as Account Switcher) get Liquid Glass blurring the activity behind them.
+     */
+    public static void onCdsBottomSheetStart(Object fragment, Activity fallbackActivity) {
+        if (fragment == null || !effectsActive() || !glassOtherSheets()) return;
+        try {
+            Dialog dialog = extractCdsDialog(fragment);
+            View sheetView = extractFragmentView(fragment);
+            if (dialog == null || sheetView == null) return;
+            Activity host = unwrapActivity(dialog.getContext());
+            if (host == null) host = fallbackActivity;
+            if (host == null) return;
+            if (!"com.instagram.mainactivity.InstagramMainActivity".equals(host.getClass().getName())
+                    && !glassModalSheets()) {
+                return;
+            }
+            ShareSheetGlass.watchDialog(host, dialog, sheetView);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to watch CDS bottom sheet dialog", t);
+        }
+    }
+
+    private static Dialog extractCdsDialog(Object fragment) {
+        try {
+            if (!cdsDialogLookedUp) {
+                cdsDialogLookedUp = true;
+                for (Class<?> c = fragment.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    for (Field f : c.getDeclaredFields()) {
+                        if (Dialog.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            cdsDialogField = f;
+                            break;
+                        }
+                    }
+                    if (cdsDialogField != null) break;
+                }
+            }
+            if (cdsDialogField == null) return null;
+            Object val = cdsDialogField.get(fragment);
+            return val instanceof Dialog ? (Dialog) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static View extractFragmentView(Object fragment) {
+        try {
+            if (!fragmentViewLookedUp) {
+                fragmentViewLookedUp = true;
+                for (Class<?> c = fragment.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    try {
+                        Field f = c.getDeclaredField("mView");
+                        if (View.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            fragmentViewField = f;
+                            break;
+                        }
+                    } catch (NoSuchFieldException ignored) {
+                    }
+                }
+            }
+            if (fragmentViewField == null) return null;
+            Object val = fragmentViewField.get(fragment);
+            return val instanceof View ? (View) val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Activity unwrapActivity(Context ctx) {
+        while (ctx instanceof ContextWrapper) {
+            if (ctx instanceof Activity) return (Activity) ctx;
+            ctx = ((ContextWrapper) ctx).getBaseContext();
+        }
+        return null;
     }
 
     /**

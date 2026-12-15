@@ -59,12 +59,13 @@ final class HeaderBlurController {
     private final View root;
     private final float density;
     private final int[] headerIds;
+    private final int exploreBarId;
     private final int dividerId;
     private final boolean glassButtons;
     /** Containers of the feed header's icon buttons, and Explore's buttons and search field. */
     private final int[] buttonContainerIds;
     private final int[] buttonIds;
-    private final int searchFieldId;
+    private final int searchFieldId, searchEditId;
     /** The stories tray Instagram drops in under the feed's header over a scrolled feed. */
     private final int storiesTrayId;
     /** The feed header's "For you" title and its chevron. */
@@ -113,6 +114,16 @@ final class HeaderBlurController {
         /** Instagram's own title colors, for the top of the feed. */
         ColorStateList titleOwn;
         android.graphics.ColorFilter chevronOwn;
+        /** Explore search pill and its blurred backdrop node (Android 12+). */
+        WeakReference<View> searchPillView;
+        WeakReference<View> searchClearedChild;
+        android.graphics.drawable.Drawable searchChildOwn;
+        FrostedPillDrawable searchPill;
+        android.graphics.RenderNode searchBackdrop;
+        android.graphics.RenderEffect searchBlur;
+        int searchBlurRadius = -1;
+        float lastSearchOffX = Float.NaN, lastSearchOffY = Float.NaN;
+        long searchCheckedAt;
 
         Header(View header, View wrapper, FrameLayout page, EdgeBlurView blur, int dividerId, float density) {
             this.header = header;
@@ -163,24 +174,37 @@ final class HeaderBlurController {
 
         /** @return whether the layout changed */
         boolean apply(int inset) {
+            return apply(null, inset);
+        }
+
+        /** @return whether the layout changed */
+        boolean apply(View page, int inset) {
             View c = container.get();
             View l = list.get();
             if (c == null || l == null || !(c.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) return false;
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) c.getLayoutParams();
             if (lp.topMargin != appliedMargin) baseMargin = lp.topMargin;
             if (l.getPaddingTop() != appliedPadding) basePadding = l.getPaddingTop();
+            int oldPadding = l.getPaddingTop();
             int margin = baseMargin - inset;
             int padding = basePadding + inset;
             appliedMargin = margin;
             appliedPadding = padding;
-            if (l.getPaddingTop() == padding && lp.topMargin == margin) return false;
-            // Depending on timing a list keeps its items' old coordinates across the change, which
-            // moves them by up to the inset. Note where the first item is on screen and scroll it
-            // back there once the list has been laid out again.
-            View anchor = l instanceof ViewGroup && ((ViewGroup) l).getChildCount() > 0
-                    ? ((ViewGroup) l).getChildAt(0) : null;
-            if (anchor != null) keepInPlace(l, anchor);
-            if (l.getPaddingTop() != padding) {
+            if (oldPadding == padding && lp.topMargin == margin) return false;
+            // Measure anchor offset in list-local coordinates so container topMargin (-delta) and
+            // list paddingTop (+delta) cancel out cleanly without window-translation drift.
+            int delta = padding - oldPadding;
+            if (delta != 0) {
+                boolean wasScrolled = l.canScrollVertically(-1);
+                View anchor = l instanceof ViewGroup && ((ViewGroup) l).getChildCount() > 0
+                        ? ((ViewGroup) l).getChildAt(0) : null;
+                if (anchor != null) {
+                    keepInPlace(l, anchor, delta, padding, wasScrolled);
+                } else if (delta > 0) {
+                    keepInitialTop(l, padding);
+                }
+            }
+            if (oldPadding != padding) {
                 l.setPadding(l.getPaddingLeft(), padding, l.getPaddingRight(), l.getPaddingBottom());
             }
             if (lp.topMargin != margin) {
@@ -190,24 +214,63 @@ final class HeaderBlurController {
             return true;
         }
 
-        private static void keepInPlace(View list, View anchor) {
-            int[] at = new int[2];
-            anchor.getLocationInWindow(at);
-            final int before = at[1];
+        private static void keepInPlace(View list, View anchor, int delta, int targetPadding, boolean wasScrolled) {
+            final int desiredLocalTop = anchor.getTop() + delta;
             list.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 @Override
                 public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                     v.removeOnLayoutChangeListener(this);
                     // Scroll after this layout pass has finished positioning the items.
                     v.post(() -> {
-                        if (anchor.getParent() != v || !v.isAttachedToWindow()) return;
-                        int[] now = new int[2];
-                        anchor.getLocationInWindow(now);
-                        int drift = now[1] - before;
+                        if (!v.isAttachedToWindow() || v.getPaddingTop() != targetPadding) return;
+                        View target = anchor;
+                        if (target.getParent() != v) {
+                            // Story return / adapter updates can replace item 0 while starting at top.
+                            if (wasScrolled || !(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) {
+                                return;
+                            }
+                            target = ((ViewGroup) v).getChildAt(0);
+                        }
+                        int drift = computeScrollCompensation(target.getTop(), desiredLocalTop, wasScrolled);
                         if (drift != 0) v.scrollBy(0, drift);
                     });
                 }
             });
+        }
+
+        /**
+         * If TopShift sets paddingTop before the list lays out its first children (e.g. recreating
+         * MainFeedFragment after closing a Story), RecyclerView state restoration can still anchor
+         * item 0 at local top=0. Correct that single-inset offset once children appear.
+         */
+        private static void keepInitialTop(View list, int targetPadding) {
+            list.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) return;
+                    v.removeOnLayoutChangeListener(this);
+                    v.post(() -> {
+                        if (!v.isAttachedToWindow() || v.getPaddingTop() != targetPadding) return;
+                        if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) return;
+                        View first = ((ViewGroup) v).getChildAt(0);
+                        int offset = verticalScrollOffset(v);
+                        if (shouldCompensateInitialTop(first.getTop(), offset, targetPadding)) {
+                            v.scrollBy(0, -targetPadding);
+                        }
+                    });
+                }
+            });
+        }
+
+        static boolean shouldCompensateInitialTop(int firstChildTop, int scrollOffset, int targetPadding) {
+            return targetPadding > 0 && firstChildTop == 0 && scrollOffset > 0 && scrollOffset <= targetPadding;
+        }
+
+        static int computeScrollCompensation(int anchorLocalTop, int desiredLocalTop, boolean wasScrolled) {
+            int drift = anchorLocalTop - desiredLocalTop;
+            // A list that started at the very top must never be scrolled downward off scroll=0.
+            if (!wasScrolled && drift > 0) return 0;
+            return drift;
         }
     }
 
@@ -215,7 +278,8 @@ final class HeaderBlurController {
         this.root = root;
         this.density = density;
         android.content.Context ctx = root.getContext();
-        headerIds = new int[]{id(ctx, "main_feed_action_bar"), id(ctx, "explore_action_bar")};
+        exploreBarId = id(ctx, "explore_action_bar");
+        headerIds = new int[]{id(ctx, "main_feed_action_bar"), exploreBarId};
         dividerId = id(ctx, "action_bar_divider");
         this.glassButtons = glassButtons;
         buttonContainerIds = new int[]{id(ctx, "action_bar_buttons_container_left"),
@@ -223,6 +287,7 @@ final class HeaderBlurController {
         buttonIds = new int[]{id(ctx, "explore_action_bar_secondary_button_stub"),
                 id(ctx, "explore_action_bar_right_button_stub")};
         searchFieldId = id(ctx, "action_bar_search_hints_text_layout");
+        searchEditId = id(ctx, "action_bar_search_edit_text");
         storiesTrayId = id(ctx, "overlay_stories_tray_container");
         titleTextId = id(ctx, "title_text");
         titleChevronId = id(ctx, "title_chevron");
@@ -259,7 +324,8 @@ final class HeaderBlurController {
         this.live = live;
         relaidOut = false;
         long now = SystemClock.uptimeMillis();
-        if (now - lastScan > SCAN_INTERVAL_MS || now < scanEveryFrameUntil) {
+        if (now - lastScan > SCAN_INTERVAL_MS
+                || (now < scanEveryFrameUntil && headers.size() < headerIds.length)) {
             lastScan = now;
             found.clear();
             collectHeaders(root);
@@ -274,10 +340,11 @@ final class HeaderBlurController {
             Header h = it.next().getValue();
             if (h == null) continue;
             if (!h.page.isAttachedToWindow()) {
-                // Gone with its fragment: let it go (it holds the views). If the page comes back,
-                // the next scan installs it again.
+                // Gone with its fragment: let it go (it holds the views). Scan eagerly so returning
+                // from a Story / modal picks up the recreated header on its first laid-out frame.
                 h.page.removeView(h.blur);
                 it.remove();
+                rescanSoon();
                 continue;
             }
             enforce(h, dark);
@@ -364,12 +431,19 @@ final class HeaderBlurController {
         // Instagram shows a hairline under the header once content scrolls under it. iOS has none.
         if (h.divider != null && h.divider.getAlpha() != 0f) h.divider.setAlpha(0f);
         if (glassButtons) enforceButtons(h, dark);
+        enforceSearchPill(h, dark);
 
-        int inset = statusBarInset(h.page);
+        int inset = isPageSettled(h.page) ? statusBarInset(h.page) : -1;
         View scroller = scroller(h);
         enforceTitle(h, scroller, tray != 0);
-        if (h.shift != null && h.shift.apply(inset)) relaidOut = true;
-        if (scroller != null && inset > 0) {
+        if (inset < 0) {
+            if ((!h.page.isShown() || !onScreen(h.page)) && h.blur.getVisibility() != View.GONE) {
+                h.blur.setVisibility(View.GONE);
+            }
+            return;
+        }
+        if (h.shift != null && h.shift.apply(h.page, inset)) relaidOut = true;
+        if (inset > 0 && scroller != null) {
             // The list's padding now covers the status bar: let content show there.
             if (scroller instanceof ViewGroup && ((ViewGroup) scroller).getClipToPadding()) {
                 ((ViewGroup) scroller).setClipToPadding(false);
@@ -388,23 +462,26 @@ final class HeaderBlurController {
             lp.topMargin = -inset;
             lp.gravity = Gravity.TOP;
             h.blur.setLayoutParams(lp);
-            relaidOut = true;
         }
 
         h.blur.setExtent(-1);
         if (h.blur.getTranslationY() != 0f) h.blur.setTranslationY(0f);
         clipHeader(h, inset);
 
+        float reveal = updateReveal(h, SystemClock.uptimeMillis());
         // Like iOS, there's no edge effect at the top of the list: nothing is under the header
         // yet, and the tail would soften the stories. It comes in over the first stretch of
         // scrolling, following the finger.
         float strength = tray != 0 ? 1f : scrolledFraction(scroller, h.blur.extraTop);
         if (h.blur.getAlpha() != strength) h.blur.setAlpha(strength);
 
-        boolean shown = h.page.isShown() && wrapper.getHeight() > 0 && onScreen(h.page) && strength > 0f;
-        int visibility = shown ? View.VISIBLE : View.GONE;
+        boolean pageVisible = h.page.isShown() && wrapper.getHeight() > 0 && onScreen(h.page);
+        boolean blurShown = pageVisible && strength > 0f;
+        int visibility = blurShown ? View.VISIBLE : View.GONE;
         if (h.blur.getVisibility() != visibility) h.blur.setVisibility(visibility);
-        if (!shown) return;
+
+        boolean needBackdrop = pageVisible && (strength > 0f || reveal > 0.01f);
+        if (!needBackdrop) return;
         h.blur.setDark(dark);
         h.blur.setSolid(tray);
         if (tray != 0) return;
@@ -412,7 +489,115 @@ final class HeaderBlurController {
         h.snapshotRegion.set(0, -inset, h.page.getWidth(), -inset + height);
         if (!live && !h.snapshots.copying(h.snapshotRegion)) return;
         h.snapshots.update(h.snapshotRegion);
-        h.blur.invalidate();
+        if (blurShown) h.blur.invalidate();
+        updateSearchBackdrop(h);
+    }
+
+    /** Styles Explore's search bar as a frosted glass capsule matching the header icon circles. */
+    private void enforceSearchPill(Header h, boolean dark) {
+        boolean enabled = LiquidGlassNavBar.glassExploreSearch();
+        View currentPill = h.searchPillView != null ? h.searchPillView.get() : null;
+        if (!enabled) {
+            if (currentPill != null && h.searchPill != null && currentPill.getBackground() == h.searchPill) {
+                setBackgroundKeepingPadding(currentPill, h.searchPill.original());
+            }
+            View child = h.searchClearedChild != null ? h.searchClearedChild.get() : null;
+            if (child != null && h.searchChildOwn != null && child.getBackground() == null) {
+                setBackgroundKeepingPadding(child, h.searchChildOwn);
+            }
+            h.searchPillView = null;
+            h.searchClearedChild = null;
+            h.searchPill = null;
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (currentPill == null || !currentPill.isAttachedToWindow()) {
+            if (now - h.searchCheckedAt < SCAN_INTERVAL_MS && now >= scanEveryFrameUntil && h.searchCheckedAt > 0) return;
+            h.searchCheckedAt = now;
+            View field = searchFieldId != 0 ? h.wrapper.findViewById(searchFieldId) : null;
+            View edit = searchEditId != 0 ? h.wrapper.findViewById(searchEditId) : null;
+            if (field != null && field.getVisibility() == View.VISIBLE && field.getWidth() > 0) {
+                // Use edit if only edit carries the pill background; otherwise wrap the hints layout.
+                if (field.getBackground() == null && edit != null && edit.getBackground() != null) {
+                    currentPill = edit;
+                } else {
+                    currentPill = field;
+                }
+            } else if (edit != null && edit.getVisibility() == View.VISIBLE && edit.getWidth() > 0) {
+                currentPill = edit;
+            }
+            if (currentPill == null) return;
+            h.searchPillView = new WeakReference<>(currentPill);
+            if (currentPill == field && edit != null && edit.getBackground() != null) {
+                h.searchClearedChild = new WeakReference<>(edit);
+                h.searchChildOwn = edit.getBackground();
+                setBackgroundKeepingPadding(edit, null);
+            }
+        }
+        if (currentPill.getWidth() <= 0 || currentPill.getHeight() <= 0) return;
+        if (h.searchPill == null) {
+            h.searchPill = new FrostedPillDrawable(density, false, false);
+        }
+        Drawable bg = currentPill.getBackground();
+        if (bg != h.searchPill) {
+            if (!(bg instanceof FrostedPillDrawable)) h.searchPill.setOriginal(bg);
+            Rect insets = FrostedPillDrawable.opticalInsets(bg);
+            h.searchPill.setInsets(insets);
+            setBackgroundKeepingPadding(currentPill, h.searchPill);
+        }
+        h.searchPill.setDark(dark);
+        if (h.searchClearedChild != null) {
+            View child = h.searchClearedChild.get();
+            if (child != null && child.getBackground() != null) setBackgroundKeepingPadding(child, null);
+        }
+    }
+
+    private void updateSearchBackdrop(Header h) {
+        View pill = h.searchPillView != null ? h.searchPillView.get() : null;
+        if (pill == null || h.searchPill == null || !pill.isShown()) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || LiquidGlassNavBar.solid() || h.reveal <= 0.01f) {
+            h.searchPill.setBackdropNode(null, false, 0f, 0f);
+            return;
+        }
+        int blurPx = Math.max(1, Math.round(12f * density));
+        if (h.searchBackdrop == null) {
+            h.searchBackdrop = new android.graphics.RenderNode("ExploreSearchBackdrop");
+        }
+        if (h.searchBlur == null || h.searchBlurRadius != blurPx) {
+            h.searchBlurRadius = blurPx;
+            h.searchBlur = android.graphics.RenderEffect.createBlurEffect(
+                    blurPx, blurPx, android.graphics.Shader.TileMode.CLAMP);
+            h.searchBackdrop.setRenderEffect(h.searchBlur);
+        }
+        int pageW = h.page.getWidth();
+        int bandH = Math.min(h.page.getHeight(), h.wrapper.getTop() + h.wrapper.getHeight() + Math.round(16f * density));
+        if (pageW <= 0 || bandH <= 0) return;
+        boolean recorded = false;
+        if (live || h.searchBackdrop.getWidth() != pageW || h.searchBackdrop.getHeight() != bandH
+                || !h.searchBackdrop.hasDisplayList()) {
+            h.searchBackdrop.setPosition(0, 0, pageW, bandH);
+            android.graphics.RecordingCanvas rc = h.searchBackdrop.beginRecording(pageW, bandH);
+            try {
+                rc.drawColor(h.base != 0 ? h.base : (h.snapshots != null ? Color.TRANSPARENT : Color.BLACK));
+                h.drawBackdrop(rc);
+            } finally {
+                h.searchBackdrop.endRecording();
+            }
+            recorded = true;
+        }
+        float px = 0f, py = 0f;
+        for (View v = pill; v != h.page; ) {
+            px += v.getLeft() + v.getTranslationX();
+            py += v.getTop() + v.getTranslationY();
+            ViewParent p = v.getParent();
+            if (!(p instanceof View)) break;
+            v = (View) p;
+        }
+        boolean moved = px != h.lastSearchOffX || py != h.lastSearchOffY;
+        h.lastSearchOffX = px;
+        h.lastSearchOffY = py;
+        h.searchPill.setBackdropNode(h.searchBackdrop, true, px, py);
+        if (recorded || moved) pill.invalidate();
     }
 
     /** See {@link #onPreDraw(boolean, boolean)}. */
@@ -425,7 +610,7 @@ final class HeaderBlurController {
      */
     private void enforceButtons(Header h, boolean dark) {
         long now = SystemClock.uptimeMillis();
-        if (now - h.buttonsFoundAt > SCAN_INTERVAL_MS) {
+        if (now - h.buttonsFoundAt > SCAN_INTERVAL_MS || now < scanEveryFrameUntil) {
             h.buttonsFoundAt = now;
             findButtons(h);
         }
@@ -450,7 +635,7 @@ final class HeaderBlurController {
             // following it moved the button (and redrew the window) on every frame.
             if (Math.abs(button.getTranslationX() - shift) >= 1f) button.setTranslationX(shift);
         }
-        float reveal = updateReveal(h, now);
+        float reveal = updateReveal(h, SystemClock.uptimeMillis());
         boolean live = reveal > 0.01f;
         if (live) {
             // Nothing is recorded for the glass while it is hidden.
@@ -511,6 +696,10 @@ final class HeaderBlurController {
     private float updateReveal(Header h, long now) {
         View list = h.scroller != null ? h.scroller.get() : null;
         h.reveal = list == null ? 0f : scrolledFraction(list, Math.round(REVEAL_RANGE_DP * density));
+        // On Explore, keep glass button circles visible alongside the glass search bar even at scroll=0.
+        if (exploreBarId != 0 && h.header.getId() == exploreBarId && LiquidGlassNavBar.glassExploreSearch()) {
+            h.reveal = Math.max(0.75f, h.reveal);
+        }
         return h.reveal;
     }
 
@@ -579,6 +768,12 @@ final class HeaderBlurController {
         if (list == null) return 1f;
         if (!list.canScrollVertically(-1)) return 0f;
         if (range <= 0) return 1f;
+        int offset = verticalScrollOffset(list);
+        if (offset < 0) return 1f;
+        return Math.max(0f, Math.min(1f, offset / (float) range));
+    }
+
+    private static int verticalScrollOffset(View list) {
         if (!scrollOffsetLookedUp) {
             scrollOffsetLookedUp = true;
             try {
@@ -589,12 +784,11 @@ final class HeaderBlurController {
                 scrollOffsetMethod = null;
             }
         }
-        if (scrollOffsetMethod == null) return 1f;
+        if (scrollOffsetMethod == null) return -1;
         try {
-            int offset = (Integer) scrollOffsetMethod.invoke(list);
-            return Math.max(0f, Math.min(1f, offset / (float) range));
+            return (Integer) scrollOffsetMethod.invoke(list);
         } catch (Throwable t) {
-            return 1f;
+            return -1;
         }
     }
 
@@ -869,6 +1063,18 @@ final class HeaderBlurController {
         page.getLocationInWindow(location);
         int width = root.getWidth();
         return location[0] + page.getWidth() > 0 && location[0] < width;
+    }
+
+    /**
+     * Whether {@code page} is visible, on screen, and not mid-transition (e.g. a Story viewer
+     * opening or closing), so {@code TopShift} does not misread a transient inset and scroll.
+     */
+    private boolean isPageSettled(View page) {
+        return page.isShown()
+                && onScreen(page)
+                && page.getTranslationY() == 0f
+                && Math.abs(page.getScaleX() - 1f) < 0.01f
+                && Math.abs(page.getScaleY() - 1f) < 0.01f;
     }
 
     /**

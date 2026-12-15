@@ -41,14 +41,15 @@ final class EdgeBlurView extends View {
     private final Paint fadePaint = new Paint();
     private RenderNode backdrop;
     private RenderEffect blur;
+    /** Downscale factor for Gaussian blur backdrop recordings; fade masks stay at full resolution. */
+    private static final float BLUR_SCALE = 0.5f;
     /**
-     * The top variant's progressive blur: the content blurred lightly, medium and strongly, each
-     * faded in a little further up, so the blur builds up smoothly instead of a single blurred
-     * copy fading over sharp content (which shows both at once where it ends).
+     * The top variant's progressive blur: light and strong passes at half resolution, each
+     * eased in smoothly so the blur builds progressively without 4 full-screen saveLayer passes.
      */
-    private static final float[] TOP_RADII_DP = {1.5f, 4f, 9f, 16f};
+    private static final float[] TOP_RADII_DP = {3.5f, 14f};
     /** Where each level fades in, as fractions of the tail below the header (0 = its open end). */
-    private static final float[][] TOP_RAMPS = {{0f, 0.4f}, {0.15f, 0.6f}, {0.35f, 0.85f}, {0.55f, 1f}};
+    private static final float[][] TOP_RAMPS = {{0f, 0.72f}, {0.30f, 1f}};
     /**
      * Room recorded past the tail's open end, so the blurs there average real content instead of
      * the recording's clamped last row (which smeared into a visible line where the blur ends).
@@ -107,12 +108,12 @@ final class EdgeBlurView extends View {
         frost = f;
         milk = m;
         reach = r;
-        extraTop = Math.round(28 * reach * density);
+        extraTop = Math.round(38 * reach * density);
         maskHeight = -1;
     }
 
     private RenderEffect levelBlur(int level, float frost) {
-        float r = TOP_RADII_DP[level] * frost * density;
+        float r = Math.max(1f, TOP_RADII_DP[level] * frost * density * BLUR_SCALE);
         return RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP);
     }
 
@@ -206,16 +207,20 @@ final class EdgeBlurView extends View {
         if (backdrop == null) {
             backdrop = new RenderNode("LiquidGlassEdgeBlur");
             backdrop.setUseCompositingLayer(true, null);
-            blur = RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP);
+            float scaledBlur = Math.max(1f, blurRadiusPx * BLUR_SCALE);
+            blur = RenderEffect.createBlurEffect(scaledBlur, scaledBlur, Shader.TileMode.CLAMP);
         }
 
         float originX = getLeft() + getTranslationX();
         float originY = getTop() + getTranslationY();
         // The top variant records a little further down than it draws (see TOP_PAD_DP).
         int rh = atTop ? h + Math.round(TOP_PAD_DP * density) : h;
-        backdrop.setPosition(0, 0, w, rh);
-        RecordingCanvas rc = backdrop.beginRecording(w, rh);
+        int nw = Math.max(1, Math.round(w * BLUR_SCALE));
+        int nh = Math.max(1, Math.round(rh * BLUR_SCALE));
+        backdrop.setPosition(0, 0, nw, nh);
+        RecordingCanvas rc = backdrop.beginRecording(nw, nh);
         try {
+            rc.scale(nw / (float) w, nh / (float) rh);
             rc.translate(-originX, -originY);
             for (int i = 0; i < index; i++) {
                 View child = parent.getChildAt(i);
@@ -238,20 +243,23 @@ final class EdgeBlurView extends View {
             backdrop.endRecording();
         }
         if (atTop) {
-            drawLevels(canvas, w, h, rh);
+            drawLevels(canvas, w, h, rh, nw, nh);
             return;
         }
         backdrop.setRenderEffect(blur);
 
         // Fade the blurred copy in from the top so the blur ramps up progressively.
         int layer = canvas.saveLayer(0, 0, w, h, null);
+        int s = canvas.save();
+        canvas.scale(w / (float) nw, h / (float) nh);
         canvas.drawRenderNode(backdrop);
+        canvas.restoreToCount(s);
         canvas.drawRect(0, 0, w, h, maskPaint);
         canvas.restoreToCount(layer);
     }
 
     /** Light to strong: each level covers the one before it where it has fully faded in. */
-    private void drawLevels(Canvas canvas, int w, int h, int rh) {
+    private void drawLevels(Canvas canvas, int w, int h, int rh, int nw, int nh) {
         if (levels == null) {
             levels = new RenderNode[TOP_RADII_DP.length];
             for (int i = 0; i < levels.length; i++) {
@@ -261,15 +269,19 @@ final class EdgeBlurView extends View {
         }
         for (int i = 0; i < levels.length; i++) {
             RenderNode level = levels[i];
-            level.setPosition(0, 0, w, rh);
-            RecordingCanvas rc = level.beginRecording(w, rh);
+            level.setPosition(0, 0, nw, nh);
+            RecordingCanvas rc = level.beginRecording(nw, nh);
             try {
                 rc.drawRenderNode(backdrop);
             } finally {
                 level.endRecording();
             }
             int layer = canvas.saveLayer(0, 0, w, h, null);
+            int s = canvas.save();
+            // Scale by rh / nh (not h / nh) so backdrop recording aligns 1:1 without vertical squashing.
+            canvas.scale(w / (float) nw, rh / (float) nh);
             canvas.drawRenderNode(level);
+            canvas.restoreToCount(s);
             canvas.drawRect(0, 0, w, h, levelMasks[i]);
             canvas.restoreToCount(layer);
         }
@@ -298,7 +310,7 @@ final class EdgeBlurView extends View {
         }
         // The tail is the first `tail` of the gradient (from its open end); past it everything is
         // at full strength. Eased curves, so no level starts or stops with a visible line.
-        float tail = Math.min(0.7f, extraTop / (float) h);
+        float tail = Math.min(0.85f, extraTop / (float) h);
         if (levelMasks == null) {
             levelMasks = new Paint[TOP_RAMPS.length];
             for (int i = 0; i < levelMasks.length; i++) {
@@ -313,14 +325,14 @@ final class EdgeBlurView extends View {
         // The tint fades in over the whole tail, then keeps building up to the edge.
         int[] colors = new int[EASE_STOPS + 1];
         float[] stops = new float[EASE_STOPS + 1];
-        int mid = GlassLook.alpha((dark ? 0x70 : 0x60) * milk);
+        int mid = GlassLook.alpha((dark ? 0x52 : 0x48) * milk);
         for (int k = 0; k < EASE_STOPS; k++) {
             float t = k / (float) (EASE_STOPS - 1);
             stops[k] = t * tail;
             colors[k] = withAlpha(base, Math.round(mid * smoothstep(t)));
         }
         stops[EASE_STOPS] = 1f;
-        colors[EASE_STOPS] = withAlpha(base, GlassLook.alpha((dark ? 0xB0 : 0xA0) * milk));
+        colors[EASE_STOPS] = withAlpha(base, GlassLook.alpha((dark ? 0x9A : 0x8C) * milk));
         fadePaint.setShader(new LinearGradient(0, from, 0, to, colors, stops, Shader.TileMode.CLAMP));
     }
 
