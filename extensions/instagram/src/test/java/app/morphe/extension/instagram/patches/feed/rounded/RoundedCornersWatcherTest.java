@@ -95,6 +95,29 @@ public class RoundedCornersWatcherTest {
         assertFalse(carouselMember().preDraw(activity, false));
     }
 
+    @Test
+    public void watcherDoesNotDropDrawFramesWhenMemberUpdates() {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
+        Activity activity = controller.get();
+        FrameLayout root = new FrameLayout(activity);
+        activity.setContentView(root);
+        controller.visible();
+
+        final int[] calls = {0};
+        RoundedViewWatcher.Member alwaysChanged = new RoundedViewWatcher.Member() {
+            @Override public boolean active() { return true; }
+            @Override public boolean preDraw(Activity owner, boolean laidOut) {
+                calls[0]++;
+                return true;
+            }
+        };
+        RoundedViewWatcher.join(activity, alwaysChanged);
+        // ViewTreeObserver.dispatchOnPreDraw() returns cancelDraw (false == proceed with frame).
+        assertFalse(activity.getWindow().getDecorView().getViewTreeObserver().dispatchOnPreDraw());
+        assertTrue(calls[0] > 0);
+        RoundedViewWatcher.leave(activity, alwaysChanged);
+    }
+
     private static RoundedViewWatcher.Member storyMember() {
         try {
             java.lang.reflect.Field field = StoryCorners.class.getDeclaredField("MEMBER");

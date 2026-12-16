@@ -26,8 +26,17 @@ public final class RoundedCorners {
 
     private static final RoundedFrames kept = new RoundedFrames();
     private static final Map<View, Boolean> listened = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<View, Integer> coveredChildren = Collections.synchronizedMap(new WeakHashMap<>());
     private static final View.OnLayoutChangeListener LAID_OUT =
-            (frame, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> laidOut(frame);
+            (frame, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if ((right - left) == (oldRight - oldLeft)
+                        && (bottom - top) == (oldBottom - oldTop)) {
+                    Integer count = coveredChildren.get(frame);
+                    int curCount = frame instanceof ViewGroup ? ((ViewGroup) frame).getChildCount() : 0;
+                    if (count != null && count == curCount) return;
+                }
+                laidOut(frame);
+            };
 
     private RoundedCorners() {
     }
@@ -73,12 +82,14 @@ public final class RoundedCorners {
     static void laidOut(View frame) {
         try {
             if (!wanted()) {
+                coveredChildren.remove(frame);
                 if (!kept.isEmpty()) kept.putBack();
                 return;
             }
             View cover = cover(frame);
             if (cover != null) {
                 kept.round(cover, RADIUS_DP * cover.getResources().getDisplayMetrics().density);
+                coveredChildren.put(frame, frame instanceof ViewGroup ? ((ViewGroup) frame).getChildCount() : 0);
             }
         } catch (Throwable ignored) {
         }

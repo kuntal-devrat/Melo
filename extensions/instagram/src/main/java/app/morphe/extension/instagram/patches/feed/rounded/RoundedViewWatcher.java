@@ -238,7 +238,9 @@ public final class RoundedViewWatcher {
                     changed |= member.preDraw(owner, laidOut);
                 }
             }
-            return !changed;
+            // Outline and scale updates take effect in this draw pass; returning false
+            // cancels frames and causes visible jitter during 120fps scrolling.
+            return true;
         }
     }
 }

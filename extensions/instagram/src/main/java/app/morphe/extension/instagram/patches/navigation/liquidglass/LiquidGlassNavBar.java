@@ -138,8 +138,10 @@ public final class LiquidGlassNavBar {
     public static void onMainActivityReady(Activity activity) {
         if (activity == null) return;
         try {
+            // Always watch for comments sheets so AMOLED / Material You users get the mount fix
+            // even when Liquid Glass is disabled.
+            ShareSheetGlass.watch(activity);
             if (effectsActive()) {
-                ShareSheetGlass.watch(activity);
                 OverlayGlassController.watch(activity);
                 OverlayGlassController.rescanSoon(activity);
             }
@@ -151,9 +153,10 @@ public final class LiquidGlassNavBar {
     }
 
     public static void onSecondaryActivityReady(Activity activity) {
-        if (activity == null || !effectsActive()) return;
+        if (activity == null) return;
         try {
-            if (glassModalSheets()) ShareSheetGlass.watch(activity);
+            ShareSheetGlass.watch(activity);
+            if (!effectsActive()) return;
             OverlayGlassController.watch(activity);
             OverlayGlassController.rescanSoon(activity);
         } catch (Throwable t) {
