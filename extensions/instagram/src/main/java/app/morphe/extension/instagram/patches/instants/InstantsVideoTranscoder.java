@@ -38,6 +38,8 @@ final class InstantsVideoTranscoder {
     private static final int TIMEOUT_US = 10_000;
     private static final int TARGET_BITRATE = 6_000_000;
     private static final int FRAME_RATE = 30;
+    /** How long the encoder may make no progress after the decoder reaches EOS. */
+    private static final long ENCODER_STALL_TIMEOUT_NS = 15_000_000_000L;
 
     private InstantsVideoTranscoder() {
     }
@@ -52,6 +54,9 @@ final class InstantsVideoTranscoder {
         MediaCodec encoder = null;
         MediaMuxer muxer = null;
         Surface surface = null;
+        boolean muxerStarted = false;
+        boolean muxerStopped = false;
+        boolean success = false;
         try {
             extractor.setDataSource(source.getAbsolutePath());
 
@@ -72,6 +77,16 @@ final class InstantsVideoTranscoder {
                 }
             }
             if (videoTrack < 0 || videoFormat == null) return false;
+
+            // The audio track is copied through unchanged, so only formats an
+            // MP4 muxer accepts (AAC) can be carried. Reject other audio up
+            // front instead of silently producing a silent video.
+            if (audioFormat != null) {
+                String audioMime = audioFormat.getString(MediaFormat.KEY_MIME);
+                if (!MediaFormat.MIMETYPE_AUDIO_AAC.equals(audioMime)) {
+                    return false;
+                }
+            }
 
             int width = videoFormat.getInteger(MediaFormat.KEY_WIDTH);
             int height = videoFormat.getInteger(MediaFormat.KEY_HEIGHT);
@@ -106,7 +121,7 @@ final class InstantsVideoTranscoder {
             boolean encoderDone = false;
             int videoTrackIndex = -1;
             int audioTrackIndex = -1;
-            boolean muxerStarted = false;
+            long lastEncoderProgressNs = System.nanoTime();
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
@@ -150,13 +165,21 @@ final class InstantsVideoTranscoder {
                 // 3) Drain the encoder into the muxer.
                 int encIndex = encoder.dequeueOutputBuffer(info, TIMEOUT_US);
                 if (encIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    lastEncoderProgressNs = System.nanoTime();
                     videoTrackIndex = muxer.addTrack(encoder.getOutputFormat());
+                    if (videoTrackIndex < 0) {
+                        throw new IllegalStateException("muxer rejected the video track");
+                    }
                     if (audioFormat != null) {
                         audioTrackIndex = muxer.addTrack(audioFormat);
+                        if (audioTrackIndex < 0) {
+                            throw new IllegalStateException("muxer rejected the audio track");
+                        }
                     }
                     muxer.start();
                     muxerStarted = true;
                 } else if (encIndex >= 0) {
+                    lastEncoderProgressNs = System.nanoTime();
                     ByteBuffer encoded = encoder.getOutputBuffer(encIndex);
                     if (encoded != null && info.size > 0 && muxerStarted
                             && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
@@ -166,6 +189,12 @@ final class InstantsVideoTranscoder {
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         encoderDone = true;
                     }
+                } else if (outputDone && encIndex == MediaCodec.INFO_TRY_AGAIN_LATER
+                        && System.nanoTime() - lastEncoderProgressNs > ENCODER_STALL_TIMEOUT_NS) {
+                    // The decoder has finished but the encoder stopped making
+                    // progress: fail instead of looping forever. Progressing
+                    // conversions keep resetting the deadline above.
+                    throw new IllegalStateException("encoder stalled after decoder EOS");
                 }
             }
 
@@ -193,13 +222,21 @@ final class InstantsVideoTranscoder {
                 }
             }
 
+            // Finalize the container before reporting success: a failed
+            // stop() means the file is unusable.
+            if (!muxerStarted) {
+                throw new IllegalStateException("muxer never started");
+            }
+            muxer.stop();
+            muxerStopped = true;
+            success = true;
             return true;
         } catch (Throwable t) {
             return false;
         } finally {
             try {
-                if (muxer != null) {
-                    if (muxer != null) muxer.stop();
+                if (muxer != null && muxerStarted && !muxerStopped) {
+                    muxer.stop();
                 }
             } catch (Throwable ignored) {
             }
@@ -230,6 +267,15 @@ final class InstantsVideoTranscoder {
             try {
                 extractor.release();
             } catch (Throwable ignored) {
+            }
+            if (!success) {
+                // The target is partial or missing finalization: remove it so
+                // the caller cannot select it.
+                try {
+                    //noinspection ResultOfMethodCallIgnored
+                    target.delete();
+                } catch (Throwable ignored) {
+                }
             }
         }
     }
