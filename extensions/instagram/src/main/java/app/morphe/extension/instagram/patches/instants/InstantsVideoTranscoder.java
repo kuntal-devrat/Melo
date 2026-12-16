@@ -1,0 +1,236 @@
+/*
+ * Copyright (C) 2026 Melo
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package app.morphe.extension.instagram.patches.instants;
+
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+import android.view.Surface;
+
+import java.io.File;
+import java.nio.ByteBuffer;
+
+/**
+ * Re-encodes a picked video to H.264/AAC in an MP4 container — the shape
+ * Instagram's instant pipeline expects (its own recordings are H.264).
+ *
+ * A source that is already H.264 is left alone: the caller checks the codec
+ * first, so this only runs for HEVC/AV1/other sources.
+ */
+final class InstantsVideoTranscoder {
+    private static final int TIMEOUT_US = 10_000;
+    private static final int TARGET_BITRATE = 6_000_000;
+    private static final int FRAME_RATE = 30;
+
+    private InstantsVideoTranscoder() {
+    }
+
+    /**
+     * Transcodes {@code source} into {@code target}. Returns true on success;
+     * on failure the caller keeps using the original file.
+     */
+    static boolean transcode(File source, File target, int rotationDegrees) {
+        MediaExtractor extractor = new MediaExtractor();
+        MediaCodec decoder = null;
+        MediaCodec encoder = null;
+        MediaMuxer muxer = null;
+        Surface surface = null;
+        try {
+            extractor.setDataSource(source.getAbsolutePath());
+
+            int videoTrack = -1;
+            int audioTrack = -1;
+            MediaFormat videoFormat = null;
+            MediaFormat audioFormat = null;
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime == null) continue;
+                if (videoTrack < 0 && mime.startsWith("video/")) {
+                    videoTrack = i;
+                    videoFormat = format;
+                } else if (audioTrack < 0 && mime.startsWith("audio/")) {
+                    audioTrack = i;
+                    audioFormat = format;
+                }
+            }
+            if (videoTrack < 0 || videoFormat == null) return false;
+
+            int width = videoFormat.getInteger(MediaFormat.KEY_WIDTH);
+            int height = videoFormat.getInteger(MediaFormat.KEY_HEIGHT);
+            // The encoder needs even dimensions.
+            int encWidth = (width / 2) * 2;
+            int encHeight = (height / 2) * 2;
+
+            MediaFormat encoderFormat = MediaFormat.createVideoFormat(
+                    MediaFormat.MIMETYPE_VIDEO_AVC, encWidth, encHeight);
+            encoderFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            encoderFormat.setInteger(MediaFormat.KEY_BIT_RATE, TARGET_BITRATE);
+            encoderFormat.setInteger(MediaFormat.KEY_FRAME_RATE, FRAME_RATE);
+            encoderFormat.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            encoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            surface = encoder.createInputSurface();
+            encoder.start();
+
+            decoder = MediaCodec.createDecoderByType(videoFormat.getString(MediaFormat.KEY_MIME));
+            decoder.configure(videoFormat, surface, null, 0);
+            decoder.start();
+
+            muxer = new MediaMuxer(target.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            if (rotationDegrees != 0) muxer.setOrientationHint(rotationDegrees);
+
+            extractor.selectTrack(videoTrack);
+
+            boolean inputDone = false;
+            boolean outputDone = false;
+            boolean encoderDone = false;
+            int videoTrackIndex = -1;
+            int audioTrackIndex = -1;
+            boolean muxerStarted = false;
+
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+
+            while (!encoderDone) {
+                // 1) Feed the decoder.
+                if (!inputDone) {
+                    int inIndex = decoder.dequeueInputBuffer(TIMEOUT_US);
+                    if (inIndex >= 0) {
+                        ByteBuffer buffer = decoder.getInputBuffer(inIndex);
+                        int size = extractor.readSampleData(buffer, 0);
+                        if (size < 0) {
+                            decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inputDone = true;
+                        } else {
+                            decoder.queueInputBuffer(inIndex, 0, size, extractor.getSampleTime(), 0);
+                            extractor.advance();
+                        }
+                    }
+                }
+
+                // 2) Drain the decoder into the encoder's surface.
+                if (!outputDone) {
+                    int outIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US);
+                    if (outIndex >= 0) {
+                        boolean endOfStream =
+                                (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                        // The render timestamp becomes the encoder's presentation
+                        // time: pass the sample's own PTS (ns). Using the boolean
+                        // overload stamps every frame with "now" and the muxed
+                        // file ends up with broken timing (garbage frames).
+                        decoder.releaseOutputBuffer(outIndex, info.presentationTimeUs * 1000L);
+                        if (endOfStream) {
+                            outputDone = true;
+                            encoder.signalEndOfInputStream();
+                        }
+                    } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        // The surface input changes nothing for the encoder side.
+                    }
+                }
+
+                // 3) Drain the encoder into the muxer.
+                int encIndex = encoder.dequeueOutputBuffer(info, TIMEOUT_US);
+                if (encIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    videoTrackIndex = muxer.addTrack(encoder.getOutputFormat());
+                    if (audioFormat != null) {
+                        audioTrackIndex = muxer.addTrack(audioFormat);
+                    }
+                    muxer.start();
+                    muxerStarted = true;
+                } else if (encIndex >= 0) {
+                    ByteBuffer encoded = encoder.getOutputBuffer(encIndex);
+                    if (encoded != null && info.size > 0 && muxerStarted
+                            && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        muxer.writeSampleData(videoTrackIndex, encoded, info);
+                    }
+                    encoder.releaseOutputBuffer(encIndex, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        encoderDone = true;
+                    }
+                }
+            }
+
+            // 4) Copy the audio track through unchanged (it is already AAC in
+            //    every source the picker accepts).
+            if (audioFormat != null && muxerStarted) {
+                MediaExtractor audioExtractor = new MediaExtractor();
+                try {
+                    audioExtractor.setDataSource(source.getAbsolutePath());
+                    audioExtractor.selectTrack(audioTrack);
+                    ByteBuffer buffer = ByteBuffer.allocate(256 * 1024);
+                    while (true) {
+                        int size = audioExtractor.readSampleData(buffer, 0);
+                        if (size < 0) break;
+                        MediaCodec.BufferInfo audioInfo = new MediaCodec.BufferInfo();
+                        audioInfo.offset = 0;
+                        audioInfo.size = size;
+                        audioInfo.presentationTimeUs = audioExtractor.getSampleTime();
+                        audioInfo.flags = 0;
+                        muxer.writeSampleData(audioTrackIndex, buffer, audioInfo);
+                        audioExtractor.advance();
+                    }
+                } finally {
+                    audioExtractor.release();
+                }
+            }
+
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try {
+                if (muxer != null) {
+                    if (muxer != null) muxer.stop();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (muxer != null) muxer.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (decoder != null) decoder.stop();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (decoder != null) decoder.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (encoder != null) encoder.stop();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (encoder != null) encoder.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (surface != null) surface.release();
+            } catch (Throwable ignored) {
+            }
+            try {
+                extractor.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+}

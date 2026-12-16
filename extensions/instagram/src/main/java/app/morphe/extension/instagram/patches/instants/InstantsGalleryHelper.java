@@ -1,0 +1,1217 @@
+/*
+ * Copyright (C) 2026 Melo
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package app.morphe.extension.instagram.patches.instants;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+
+import java.io.File;
+import java.lang.ref.WeakReference;
+
+/**
+ * Native bridge of the Instants gallery upload.
+ *
+ * Every hook anchors on a real (unobfuscated) name or a method shape:
+ *
+ *  - BaseFragmentActivity.onCreate           -> setActivity
+ *  - the only method constructing            -> onCameraOpened
+ *    QuickSnapCameraViewModel
+ *  - the view model's clear method           -> onCameraClosed
+ *  - the captured-photo lambda               -> substituteCaptured
+ *  - QuickSnapCameraViewModel$onVideoRecorded$N.<init> -> substituteVideo
+ */
+public final class InstantsGalleryHelper {
+    public static final String TAG = "MeloInstants";
+
+    private static final int BUTTON_ID = 0x4D454C47;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static ImageButton button;
+
+    private static WeakReference<Activity> activityRef = new WeakReference<>(null);
+    private static WeakReference<Activity> cameraActivityRef = new WeakReference<>(null);
+    private static WeakReference<View> watchedContainer = new WeakReference<>(null);
+    private static boolean sOverlayShown;
+    private static volatile boolean cameraOpen;
+    /** The picked image waiting for the next shutter press. */
+    private static Bitmap sPendingBitmap;
+
+    /** Framing state of the photo preview (zoom >= 1, pan in cutout units). */
+    private static float sFrameZoom = 1f;
+    private static float sFramePanX;
+    private static float sFramePanY;
+    private static ImageView sPreviewView;
+    private static int[] sCutoutRect;
+
+    /** First frame of the picked video, for the preview overlay. */
+    private static Bitmap sPendingVideoThumb;
+
+    /** The picked video waiting for the next shutter press, and its size. */
+    private static File sPendingVideoFile;
+    /** File of the picked video as first decoded, for the live looping preview. */
+    private static File sPendingVideoSource;
+    private static String sPendingVideoRotation;
+    private static android.media.MediaPlayer sPreviewPlayer;
+    private static android.view.TextureView sPreviewTexture;
+    private static int sPendingVideoW;
+    private static int sPendingVideoH;
+
+    /** Size reported to the app for a replaced recording. */
+    private static boolean sVideoSizeApplied;
+    private static int sVideoSizeA;
+    private static int sVideoSizeB;
+
+    /**
+     * Picked videos longer than this are refused: an instant is a ~6s clip and
+     * Instagram's pipeline uses the recording's length, so a much longer pick
+     * cannot be carried by it.
+     */
+    private static final long MAX_VIDEO_DURATION_MS = 6_500L;
+    private static final long MAX_VIDEO_DURATION_LONG_MS = 60_000L;
+
+    private InstantsGalleryHelper() {}
+
+    /** BaseFragmentActivity.onCreate — the host of every screen. */
+    public static void setActivity(Activity activity) {
+        activityRef = new WeakReference<>(activity);
+        try {
+            final Activity owner = activity;
+            View decor = activity.getWindow().getDecorView();
+            decor.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
+                if (owner.isFinishing() || owner.isDestroyed()) return;
+                // Only the camera's own activity drives the preview overlay;
+                // activities opened on top of it (archive, picker) just make
+                // it lose focus and that removes the overlay right away.
+                if (owner != cameraActivityRef.get()) {
+                    log("focus " + hasFocus + " on non-camera activity");
+                    return;
+                }
+                log("camera activity focus " + hasFocus);
+                if (hasFocus) {
+                    if (cameraOpen) {
+                        MAIN.post(() -> {
+                            if (!sOverlayShown && (sPendingBitmap != null || sPendingVideoThumb != null)) {
+                                showPreviewOverlay();
+                            }
+                        });
+                    }
+                } else {
+                    MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+                }
+            });
+        } catch (Throwable t) {
+            log("focus listener failed", t);
+        }
+    }
+
+    /** The activity hosting the camera screen (not one opened on top of it). */
+    private static Activity cameraActivity() {
+        Activity a = cameraActivityRef.get();
+        if (a != null && !a.isFinishing() && !a.isDestroyed()) return a;
+        Activity b = activityRef.get();
+        return (b != null && !b.isFinishing() && !b.isDestroyed()) ? b : null;
+    }
+
+    /** The camera's view model is being created: the camera screen is opening. */
+    public static void onCameraOpened() {
+        cameraOpen = true;
+        Activity activity = activityRef.get();
+        if (activity != null) cameraActivityRef = new WeakReference<>(activity);
+        log("camera opened");
+        watchCameraContainer();
+        ensureGalleryButton(30);
+        MAIN.removeCallbacks(VISIBILITY_TICK);
+        MAIN.postDelayed(VISIBILITY_TICK, 400);
+    }
+
+    /**
+     * Keeps the preview and its capture-button taps in step with the camera
+     * screen: while its container is attached, shown and the window focused
+     * they are present; when another screen (picker, archive, a dialog, another
+     * app) takes over they are removed, and they come back with the camera
+     * screen. The header button is not touched here — it belongs to the camera
+     * screen itself.
+     */
+    private static Boolean sLastTickVisible;
+
+    private static final Runnable VISIBILITY_TICK = new Runnable() {
+        @Override
+        public void run() {
+            if (!cameraOpen) return;
+            Activity activity = cameraActivity();
+            if (activity != null) {
+                View content = activity.findViewById(android.R.id.content);
+                boolean visible = false;
+                if (content != null) {
+                    View container = viewfinderContainer(content);
+                    android.graphics.Rect rect = new android.graphics.Rect();
+                    boolean attached = container != null && container.isAttachedToWindow();
+                    boolean shown = attached && container.isShown();
+                    boolean rectOk = shown && container.getGlobalVisibleRect(rect);
+                    boolean focused = content.hasWindowFocus();
+                    visible = attached && shown && rectOk && focused;
+                }
+                if (sLastTickVisible == null || sLastTickVisible != visible) {
+                    sLastTickVisible = visible;
+                    log("camera preview visible=" + visible);
+                }
+                if (visible) {
+                    if (!sOverlayShown && (sPendingBitmap != null || sPendingVideoThumb != null)) {
+                        log("tick re-showing overlay");
+                        showPreviewOverlay();
+                    }
+                } else {
+                    if (sOverlayShown) log("tick hiding overlay");
+                    removePreviewOverlay();
+                }
+            }
+            if (cameraOpen) MAIN.postDelayed(this, 350);
+        }
+    };
+
+    /** The camera's view model was cleared: the camera screen is closing. */
+    public static void onCameraClosed() {
+        cameraOpen = false;
+        MAIN.removeCallbacks(VISIBILITY_TICK);
+        log("camera closed");
+        // A pick only belongs to its own camera session.
+        sPendingBitmap = null;
+        sPendingVideoFile = null;
+        sPendingVideoThumb = null;
+        sPendingVideoSource = null;
+        sFrameZoom = 1f;
+        sFramePanX = 0f;
+        sFramePanY = 0f;
+        removeGalleryButton();
+        MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+    }
+
+    /**
+     * The preview overlay is removed the moment the camera's container leaves
+     * the window — the same instant the camera's own buttons (flash, flip)
+     * disappear with the camera screen.
+     */
+    private static void watchCameraContainer() {
+        Activity activity = cameraActivity();
+        if (activity == null) return;
+        View content = activity.findViewById(android.R.id.content);
+        if (content == null) return;
+        final View container = viewfinderContainer(content);
+        if (container == null) return;
+        if (watchedContainer.get() == container) return;
+        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                log("camera container detached");
+                removePreviewOverlay();
+            }
+        });
+        watchedContainer = new WeakReference<>(container);
+    }
+
+    /**
+     * Adds the gallery button in the camera header's icon slot, one left of the
+     * archive icon. The header is compose-drawn, so the button is a plain view
+     * placed by measured margins — but only while a live camera preview exists,
+     * so the other Instants screens never get one.
+     */
+    private static void ensureGalleryButton(final int attemptsLeft) {
+        MAIN.post(() -> {
+            Activity activity = cameraActivity();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            View content = activity.findViewById(android.R.id.content);
+            if (!(content instanceof FrameLayout)) return;
+            FrameLayout root = (FrameLayout) content;
+            watchCameraContainer();
+
+            View existing = root.findViewById(BUTTON_ID);
+            if (existing instanceof ImageButton) {
+                button = (ImageButton) existing;
+                return;
+            }
+            // The button lives on the top layer (content root) and is placed at
+            // the viewfinder's top-right corner from its visible rect; the
+            // preview's own container sits under the compose layer, so a child
+            // of it would be covered. The preview appears a few frames after
+            // the view model is created, so poll briefly.
+            View surface = findPreviewSurface(root, 0);
+            if (surface == null) {
+                if (cameraOpen && attemptsLeft > 0) {
+                    MAIN.postDelayed(() -> ensureGalleryButton(attemptsLeft - 1), 100);
+                }
+                return;
+            }
+
+            ImageButton gallery = new ImageButton(activity);
+            gallery.setId(BUTTON_ID);
+            int descId = resolveId("piko_instants_gallery_desc", "string");
+            gallery.setContentDescription(descId != 0
+                    ? activity.getString(descId) : "Open gallery");
+            int icon = resolveId("piko_instants_gallery_icon", "drawable");
+            gallery.setImageResource(icon != 0 ? icon : android.R.drawable.ic_menu_gallery);
+            gallery.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
+            gallery.setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12));
+            // Header style: bare white glyph with a round ripple, like the
+            // archive button next to it (no dark disc).
+            android.graphics.drawable.ShapeDrawable disc = new android.graphics.drawable.ShapeDrawable(
+                    new android.graphics.drawable.shapes.OvalShape());
+            disc.getPaint().setColor(0x00000000);
+            android.graphics.drawable.ShapeDrawable mask = new android.graphics.drawable.ShapeDrawable(
+                    new android.graphics.drawable.shapes.OvalShape());
+            mask.getPaint().setColor(0xFFFFFFFF);
+            gallery.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x4DFFFFFF), disc, mask));
+            gallery.setOnClickListener(v -> onHeaderButtonClicked());
+
+            int size = dp(activity, 48);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(size, size);
+            positionInHeader(activity, root, params);
+            root.addView(gallery, params);
+            button = gallery;
+            layoutListener = new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int l, int t, int r, int b,
+                                           int ol, int ot, int or, int ob) {
+                    ImageButton current = button;
+                    if (current == null) return;
+                    ViewGroup.LayoutParams lp = current.getLayoutParams();
+                    if (lp instanceof FrameLayout.LayoutParams) {
+                        positionInHeader(current.getContext(), (View) v, (FrameLayout.LayoutParams) lp);
+                        current.setLayoutParams(lp);
+                    }
+                }
+            };
+            root.addOnLayoutChangeListener(layoutListener);
+            log("gallery button added in the header");
+        });
+    }
+
+    private static View.OnLayoutChangeListener layoutListener;
+
+    /**
+     * Places the button in the header row as a sibling of the archive button:
+     * the row sits one 48dp button plus a 4dp gap above the camera container,
+     * and the archive button is 4dp inside the right edge, so this lands one
+     * 48dp slot + 8dp gap to its left.
+     */
+    private static void positionInHeader(Context context, View root, FrameLayout.LayoutParams params) {
+        View container = viewfinderContainer(root);
+        if (container == null) return;
+        android.graphics.Rect cont = new android.graphics.Rect();
+        if (!container.getGlobalVisibleRect(cont) || cont.width() <= 0) return;
+        int[] rootPos = new int[2];
+        root.getLocationInWindow(rootPos);
+        int size = params.width;
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.topMargin = cont.top - rootPos[1] - dp(context, 48) - dp(context, 4);
+        params.leftMargin = cont.right - rootPos[0] - dp(context, 4) - size * 2 - dp(context, 8);
+    }
+
+    /**
+     * The squircle cutout's rect, derived from the camera container. The
+     * viewfinder itself is compose-drawn (its id only exists as an
+     * accessibility node, not a real view), so its geometry is computed from
+     * the container: a square inset 16dp horizontally, starting 116.6dp below
+     * the container top — the layout Instagram renders (measured on device).
+     */
+    private static android.graphics.Rect viewfinderRect(View root) {
+        try {
+            int id = root.getContext().getResources().getIdentifier(
+                    "camera_container_view", "id", root.getContext().getPackageName());
+            if (id != 0) {
+                View container = root.findViewById(id);
+                if (container != null) {
+                    android.graphics.Rect base = new android.graphics.Rect();
+                    if (container.getGlobalVisibleRect(base) && base.width() > 0 && base.height() > 0) {
+                        // Cutout geometry as a fraction of the container (measured
+                        // on device: 1080x1440 container, 996px square, 42px in,
+                        // 306px down), so it scales with the container on any
+                        // screen size instead of fixed dp values.
+                        int side = Math.round(Math.min(base.width() * 0.9222f,
+                                base.height() * 0.6917f));
+                        int left = base.left + Math.round(base.width() * 0.0389f);
+                        int top = base.top + Math.round(base.height() * 0.2125f);
+                        if (side <= 0) return null;
+                        return new android.graphics.Rect(left, top, left + side, top + side);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        View surface = findPreviewSurface(root, 0);
+        if (surface == null) return null;
+        android.graphics.Rect rect = new android.graphics.Rect();
+        return surface.getGlobalVisibleRect(rect) ? rect : null;
+    }
+
+    private static void removeGalleryButton() {
+        MAIN.post(() -> {
+            ImageButton b = button;
+            button = null;
+            if (layoutListener != null) {
+                Activity activity = cameraActivity();
+                View content = activity != null ? activity.findViewById(android.R.id.content) : null;
+                if (content != null) content.removeOnLayoutChangeListener(layoutListener);
+                layoutListener = null;
+            }
+            if (b == null) return;
+            View parent = (View) b.getParent();
+            if (parent instanceof ViewGroup) {
+                ((ViewGroup) parent).removeView(b);
+                log("gallery button removed");
+            }
+        });
+    }
+
+    private static final String PREVIEW_TAG = "melo_instants_preview";
+
+    /**
+     * Draws the picked image (or video) inside the camera's viewfinder area, so
+     * it is clear what the next shutter press will post. Tapping flash or flip
+     * clears the pick.
+     */
+    /** Clears the pending pick and takes its preview away. */
+    private static void clearPendingPick() {
+        sPendingBitmap = null;
+        sPendingVideoFile = null;
+        sPendingVideoThumb = null;
+        sPendingVideoSource = null;
+        removePreviewOverlay();
+        log("pick cleared from a camera button");
+    }
+
+    /**
+     * While a pick is pending, taps on the flash and flip buttons clear the
+     * pick instead of running their own action: invisible tap areas sit over
+     * exactly those two button spots. With no pick they are gone, so the
+     * buttons behave normally.
+     */
+    private static void addCaptureRowClosers(Activity activity, FrameLayout root,
+                                             ViewGroup container, int[] rootPos) {
+        // Same numbers the camera screen uses itself (verified in its compose
+        // code): 56dp round buttons, offset exactly -106dp and +106dp from the
+        // screen centre, on a row anchored ~166dp above the screen's bottom.
+        int size = dp(activity, 56);
+        int centerX = root.getWidth() / 2;
+        int centerY = root.getHeight() - dp(activity, 166);
+        int[] centers = {centerX - dp(activity, 106), centerX + dp(activity, 106)};
+        for (int x : centers) {
+            View tap = new View(activity);
+            tap.setTag(PREVIEW_TAG);
+            tap.setClickable(true);
+            tap.setOnClickListener(v -> clearPendingPick());
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+            lp.leftMargin = x - size / 2;
+            lp.topMargin = centerY - size / 2;
+            root.addView(tap, lp);
+        }
+        log("capture-row close taps added");
+    }
+
+    /** The squircle container (camera_container_view), or null. */
+    private static View viewfinderContainer(View root) {
+        try {
+            int id = root.getContext().getResources().getIdentifier(
+                    "camera_container_view", "id", root.getContext().getPackageName());
+            if (id != 0) return root.findViewById(id);
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static void showPreviewOverlay() {
+        Activity activity = cameraActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        Bitmap pending = sPendingBitmap != null ? sPendingBitmap : sPendingVideoThumb;
+        if (pending == null) return;
+        View content = activity.findViewById(android.R.id.content);
+        if (!(content instanceof FrameLayout)) return;
+        FrameLayout root = (FrameLayout) content;
+
+        removePreviewOverlay();
+        // Behind Instagram's own cutout: the preview goes into the camera
+        // container, above the live feed but below the compose layer, so the
+        // app's own squircle mask clips it — on any screen size or density.
+        View containerView = viewfinderContainer(root);
+        if (!(containerView instanceof ViewGroup)) {
+            log("no camera container for the preview overlay");
+            return;
+        }
+        ViewGroup container = (ViewGroup) containerView;
+        // The cutout's position inside the preview view (same fractions the
+        // viewfinder uses), so the image is framed to the visible squircle.
+        int[] cut = cutoutInContainer(container);
+        ImageView preview = new ImageView(activity);
+        preview.setTag(PREVIEW_TAG);
+        preview.setImageBitmap(pending);
+        preview.setBackgroundColor(0xFF000000);
+        if (cut != null) {
+            preview.setScaleType(ImageView.ScaleType.MATRIX);
+            sFrameZoom = 1f;
+            sFramePanX = 0f;
+            sFramePanY = 0f;
+            applyFramingMatrix(preview, pending.getWidth(), pending.getHeight(), cut);
+        } else {
+            preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        }
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        int insertAt = container.getChildCount();
+        for (int i = 0; i < container.getChildCount(); i++) {
+            String name = container.getResources().getResourceEntryName(container.getChildAt(i).getId());
+            if ("camera_view".equals(name) || "focus_view".equals(name)) insertAt = i + 1;
+        }
+        container.addView(preview, Math.min(insertAt, container.getChildCount()), params);
+        sOverlayShown = true;
+        log("preview overlay added to the camera container (behind the cutout)");
+
+        // The flash and flip buttons close the pick while it is pending.
+        int[] rootPos = new int[2];
+        root.getLocationInWindow(rootPos);
+        addCaptureRowClosers(activity, root, container, rootPos);
+
+        // A picked video plays live in a loop over the thumbnail.
+        if (sPendingBitmap == null && cut != null && sPendingVideoSource != null) {
+            addLiveVideoPreview(activity, container, insertAt + 1, cut, sPendingVideoSource);
+        }
+
+        // Framing: the preview sits under the compose layer, so one-finger drag
+        // and tap-to-reset are caught by a transparent view on the top layer
+        // over the cutout's own rect.
+        if (cut != null && sPendingBitmap != null) {
+            // Framing applies to photos; a picked video is published as-is.
+            sPreviewView = preview;
+            sCutoutRect = cut;
+            android.graphics.Rect cont = new android.graphics.Rect();
+            if (container.getGlobalVisibleRect(cont)) {
+                FrameLayout.LayoutParams touchParams = new FrameLayout.LayoutParams(cut[2], cut[2]);
+                touchParams.leftMargin = cont.left - rootPos[0] + cut[0];
+                touchParams.topMargin = cont.top - rootPos[1] + cut[1];
+                View touch = new View(activity);
+                touch.setTag(PREVIEW_TAG);
+                attachFramingGestures(touch, preview, cut);
+                root.addView(touch, touchParams);
+            }
+        }
+    }
+
+    /** Looping muted playback of the picked video, sized to the cutout square. */
+    private static void addLiveVideoPreview(Activity activity, ViewGroup container, int insertAt,
+                                            int[] cut, final File source) {
+        try {
+            int rotation = (int) parseLong(sPendingVideoRotation);
+            boolean rotated = rotation == 90 || rotation == 270;
+            int dw = rotated ? sPendingVideoH : sPendingVideoW;
+            int dh = rotated ? sPendingVideoW : sPendingVideoH;
+            if (dw <= 0 || dh <= 0) return;
+            int side = cut[2];
+            // Centre crop inside the square: the texture is stretched to the
+            // view, so scale its longer side back down to cover the square.
+            float min = Math.min(dw, dh);
+            float fx = dw / min;
+            float fy = dh / min;
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
+            matrix.setScale(fx, fy);
+            matrix.postTranslate(side * (1f - fx) / 2f, side * (1f - fy) / 2f);
+
+            android.view.TextureView texture = new android.view.TextureView(activity);
+            texture.setTag(PREVIEW_TAG);
+            texture.setTransform(matrix);
+            texture.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+                @Override
+                public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture surface, int w, int h) {
+                    try {
+                        android.media.MediaPlayer player = new android.media.MediaPlayer();
+                        player.setDataSource(source.getAbsolutePath());
+                        player.setSurface(new android.view.Surface(surface));
+                        player.setLooping(true);
+                        player.setVolume(0f, 0f);
+                        player.prepare();
+                        player.start();
+                        sPreviewPlayer = player;
+                        log("live video preview started");
+                    } catch (Throwable t) {
+                        log("live video preview failed", t);
+                    }
+                }
+
+                @Override
+                public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture surface, int w, int h) {
+                }
+
+                @Override
+                public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture surface) {
+                    return true;
+                }
+
+                @Override
+                public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture surface) {
+                }
+            });
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(side, side);
+            lp.leftMargin = cut[0];
+            lp.topMargin = cut[1];
+            container.addView(texture, Math.min(insertAt, container.getChildCount()), lp);
+            sPreviewTexture = texture;
+        } catch (Throwable t) {
+            log("live video preview add failed", t);
+        }
+    }
+
+    private static void releaseVideoPreview() {
+        android.media.MediaPlayer player = sPreviewPlayer;
+        sPreviewPlayer = null;
+        if (player != null) {
+            try {
+                player.stop();
+            } catch (Throwable ignored) {
+            }
+            try {
+                player.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        sPreviewTexture = null;
+    }
+
+    private static int[] cutoutInContainer(View container) {
+        android.graphics.Rect cont = new android.graphics.Rect();
+        if (!container.getGlobalVisibleRect(cont) || cont.width() <= 0 || cont.height() <= 0) return null;
+        android.graphics.Rect cut = viewfinderRect(container);
+        if (cut == null || cut.width() <= 0) return null;
+        return new int[]{cut.left - cont.left, cut.top - cont.top, cut.width()};
+    }
+
+    /**
+     * Fits the bitmap over the cutout window with a centre crop, then applies
+     * the framing zoom and pan, clamped so the image always covers the
+     * window. Same numbers are used on publish to crop the full-size photo.
+     */
+    private static void applyFramingMatrix(ImageView preview, int bw, int bh, int[] cut) {
+        float side = cut[2];
+        float k = Math.max(side / bw, side / bh) * sFrameZoom;
+        float ox = side * (0.5f + sFramePanX) - k * bw / 2f;
+        float oy = side * (0.5f + sFramePanY) - k * bh / 2f;
+        ox = Math.max(side - k * bw, Math.min(0f, ox));
+        oy = Math.max(side - k * bh, Math.min(0f, oy));
+        sFramePanX = (ox + k * bw / 2f) / side - 0.5f;
+        sFramePanY = (oy + k * bh / 2f) / side - 0.5f;
+        android.graphics.Matrix matrix = new android.graphics.Matrix();
+        matrix.setScale(k, k);
+        matrix.postTranslate(cut[0] + ox, cut[1] + oy);
+        preview.setImageMatrix(matrix);
+    }
+
+    private static void resetFraming() {
+        sFrameZoom = 1f;
+        sFramePanX = 0f;
+        sFramePanY = 0f;
+        ImageView preview = sPreviewView;
+        if (preview != null && preview.getDrawable() != null) {
+            android.graphics.drawable.Drawable d = preview.getDrawable();
+            int bw = d.getIntrinsicWidth();
+            int bh = d.getIntrinsicHeight();
+            if (bw > 0 && bh > 0 && sCutoutRect != null) {
+                applyFramingMatrix(preview, bw, bh, sCutoutRect);
+                log("framing reset");
+            }
+        }
+    }
+
+    /** One-finger drag frames the photo; a tap (or double tap) resets it. */
+    private static void attachFramingGestures(final View touch, final ImageView preview, final int[] cut) {
+        final android.view.GestureDetector taps = new android.view.GestureDetector(touch.getContext(),
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(MotionEvent e) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onSingleTapConfirmed(MotionEvent e) {
+                        resetFraming();
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        resetFraming();
+                        return true;
+                    }
+                });
+        touch.setOnTouchListener(new View.OnTouchListener() {
+            private float lastX, lastY;
+            private boolean dragging;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                taps.onTouchEvent(event);
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        lastX = event.getX();
+                        lastY = event.getY();
+                        dragging = true;
+                        break;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        dragging = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (dragging && event.getPointerCount() == 1) {
+                            float x = event.getX();
+                            float y = event.getY();
+                            sFramePanX += (x - lastX) / cut[2];
+                            sFramePanY += (y - lastY) / cut[2];
+                            lastX = x;
+                            lastY = y;
+                            applyFramingToPreview(preview, cut);
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        dragging = false;
+                        break;
+                    default:
+                        break;
+                }
+                return true;
+            }
+        });
+    }
+
+    private static void applyFramingToPreview(ImageView preview, int[] cut) {
+        android.graphics.drawable.Drawable d = preview.getDrawable();
+        if (d != null) {
+            applyFramingMatrix(preview, d.getIntrinsicWidth(), d.getIntrinsicHeight(), cut);
+        }
+    }
+
+    private static void removePreviewOverlay() {
+        sOverlayShown = false;
+        Activity activity = cameraActivity();
+        if (activity == null) return;
+        View content = activity.findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) return;
+        ViewGroup root = (ViewGroup) content;
+        releaseVideoPreview();
+        removeTagged(root);
+        View container = viewfinderContainer(root);
+        if (container instanceof ViewGroup) removeTagged((ViewGroup) container);
+        sPreviewView = null;
+    }
+
+    private static void removeTagged(ViewGroup parent) {
+        for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+            View child = parent.getChildAt(i);
+            if (PREVIEW_TAG.equals(child.getTag())) parent.removeViewAt(i);
+        }
+    }
+
+    private static View findPreviewSurface(View view, int depth) {
+        if (depth > 24) return null;
+        if (view instanceof android.view.TextureView || view instanceof android.view.SurfaceView) {
+            if (view.getWidth() > 0 && view.getHeight() > 0) return view;
+        }
+        if (!(view instanceof ViewGroup)) return null;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View found = findPreviewSurface(group.getChildAt(i), depth + 1);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static int dp(Context context, int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    public static Activity getActivity() {
+        return activityRef.get();
+    }
+
+    /** Called from the injected header button when it is pressed. */
+    public static void onHeaderButtonClicked() {
+        log("header button clicked");
+        Activity activity = activityRef.get();
+        if (activity == null) {
+            log("no activity; picker not opened");
+            return;
+        }
+        try {
+            activity.getFragmentManager()
+                    .beginTransaction()
+                    .add(new InstantsGalleryPicker(), "melo_instants_picker")
+                    .commitAllowingStateLoss();
+        } catch (Throwable t) {
+            log("unable to attach picker fragment", t);
+        }
+    }
+
+    /**
+     * A picked image or video is decoded off the UI thread and kept as the
+     * pending media for the next shutter press.
+     */
+    public static void handlePickedUri(final Context context, final Uri uri) {
+        new Thread(() -> {
+            try {
+                String type = context.getContentResolver().getType(uri);
+                if (type != null && type.startsWith("video/")) {
+                    loadVideo(context, uri);
+                    return;
+                }
+                Bitmap bitmap = decodeImage(context, uri);
+                if (bitmap == null) {
+                    log("picked image could not be decoded");
+                    return;
+                }
+                sPendingBitmap = bitmap;
+                sPendingVideoThumb = null;
+                sPendingVideoSource = null;
+                log("picked image " + bitmap.getWidth() + "x" + bitmap.getHeight());
+                MAIN.post(InstantsGalleryHelper::showPreviewOverlay);
+            } catch (Throwable t) {
+                log("handling picked uri failed", t);
+            }
+        }, "MeloInstantsPick").start();
+    }
+
+    /** Longest side a picked image is decoded to (aspect kept). */
+    private static final int MAX_IMAGE_SIDE = 1440;
+
+    /**
+     * Copies a picked video into the app's cache and records its size, so the
+     * capture pipeline can work from it like it works from a recording.
+     */
+    private static void loadVideo(Context context, Uri uri) {
+        try {
+            // External cache keeps the file inspectable via adb while debugging.
+            File base = context.getExternalCacheDir() != null
+                    ? context.getExternalCacheDir()
+                    : context.getCacheDir();
+            File dir = new File(base, "instants_gallery");
+            if (!dir.exists() && !dir.mkdirs()) {
+                log("video cache dir unavailable");
+                return;
+            }
+            File out = new File(dir, "picked_" + System.currentTimeMillis() + ".mp4");
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri);
+                 java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                if (in == null) throw new IllegalStateException("no stream for " + uri);
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                // -1 is the only end-of-stream marker: stopping on a short read
+                // would truncate the file and break playback.
+                while ((read = in.read(buffer)) != -1) {
+                    os.write(buffer, 0, read);
+                }
+            }
+
+            long durationMs = 0;
+            int width = 0;
+            int height = 0;
+            Bitmap thumb = null;
+            MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+            try {
+                retriever.setDataSource(out.getAbsolutePath());
+                durationMs = parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                // Dimensions exactly as stored in the file (pre-rotation), which
+                // is the convention the camera's recorder reports to the pipeline.
+                width = (int) parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                height = (int) parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+                thumb = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            } finally {
+                try {
+                    retriever.release();
+                } catch (Throwable ignored) {
+                }
+            }
+
+            long maxDuration = maxVideoDurationMs();
+            if (durationMs > maxDuration) {
+                log("picked video too long: " + durationMs + "ms (max " + maxDuration + ")");
+                //noinspection ResultOfMethodCallIgnored
+                out.delete();
+                return;
+            }
+            // Show the preview as soon as the first frame is decoded — the
+            // transcode below can take a few seconds on long clips.
+            sPendingBitmap = null;
+            sPendingVideoThumb = thumb;
+            sPendingVideoSource = out;
+            sPendingVideoRotation = readRotation(out);
+            sPendingVideoW = width;
+            sPendingVideoH = height;
+            MAIN.post(InstantsGalleryHelper::showPreviewOverlay);
+
+            // Instagram's instant pipeline is built for its own H.264
+            // recordings; HEVC/AV1 sources upload as corrupted frames. Convert
+            // anything that is not H.264 before handing it over.
+            String codec = probeCodec(out);
+            if (!"avc1".equals(codec) && !"avc3".equals(codec)) {
+                File converted = new File(dir, "picked_" + System.currentTimeMillis() + "_h264.mp4");
+                long rotated = parseLong(readRotation(out));
+                boolean ok = InstantsVideoTranscoder.transcode(out, converted, (int) rotated);
+                log("transcode " + codec + " -> h264: " + ok);
+                if (ok && converted.length() > 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    out.delete();
+                    out = converted;
+                    String[] transcoded = readSize(out);
+                    width = (int) parseLong(transcoded[0]);
+                    height = (int) parseLong(transcoded[1]);
+                    codec = "h264-transcoded";
+                } else {
+                    //noinspection ResultOfMethodCallIgnored
+                    converted.delete();
+                }
+            }
+
+            sPendingVideoFile = out;
+            sPendingVideoSource = out;
+            log("picked video " + width + "x" + height + " " + durationMs + "ms"
+                    + " " + out.length() + " bytes"
+                    + " codec=" + codec);
+        } catch (Throwable t) {
+            log("video load failed", t);
+        }
+    }
+
+    /** 6.5s by default; up to 60s when the Melo setting allows long Instants. */
+    private static long maxVideoDurationMs() {
+        try {
+            if (app.morphe.extension.crimera.sharedPreference.SharedPref.getBooleanPref(
+                    app.morphe.extension.instagram.settings.Settings.INSTANTS_ALLOW_LONG_VIDEOS)) {
+                return MAX_VIDEO_DURATION_LONG_MS;
+            }
+        } catch (Throwable ignored) {
+        }
+        return MAX_VIDEO_DURATION_MS;
+    }
+
+    /** Rotation metadata of a video file, as degrees. */
+    private static String readRotation(File file) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            return retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** {width, height} metadata of a video file. */
+    private static String[] readSize(File file) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            return new String[]{
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),
+            };
+        } catch (Throwable t) {
+            return new String[]{null, null};
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** The video codec fourcc found in the file header (avc1/hvc1/...). */
+    private static String probeCodec(File file) {
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            byte[] head = new byte[128 * 1024];
+            int total = 0;
+            int read;
+            while (total < head.length && (read = in.read(head, total, head.length - total)) > 0) {
+                total += read;
+            }
+            String raw = new String(head, 0, total, java.nio.charset.StandardCharsets.ISO_8859_1);
+            String[] codecs = {"avc1", "avc3", "hvc1", "hev1", "vp09", "av01", "mp4v"};
+            for (String codec : codecs) {
+                if (raw.contains(codec)) return codec;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
+    }
+
+    /** True when the moov atom precedes the media data (streamable layout). */
+    private static boolean hasMoovFront(File file) {
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            byte[] head = new byte[256 * 1024];
+            int total = 0;
+            int read;
+            while (total < head.length && (read = in.read(head, total, head.length - total)) > 0) {
+                total += read;
+            }
+            String raw = new String(head, 0, total, java.nio.charset.StandardCharsets.ISO_8859_1);
+            int moov = raw.indexOf("moov");
+            int mdat = raw.indexOf("mdat");
+            return moov >= 0 && (mdat < 0 || moov < mdat);
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static long parseLong(String value) {
+        try {
+            return value != null ? Long.parseLong(value) : 0L;
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /**
+     * Called by the patched "video recorded" constructor with the recording and
+     * its two reported dimensions. When a video was picked its file is returned
+     * instead (one capture only), and the reported size is kept consistent with
+     * the replacement.
+     */
+    public static synchronized File substituteVideo(File recording, int reportedA, int reportedB) {
+        sVideoSizeApplied = false;
+        File replacement = sPendingVideoFile;
+        if (replacement == null || !replacement.exists()) return recording;
+
+        // The two reported ints are only dimensions when they match the
+        // recording's own stored size (in either order); in other states they
+        // mean something else and must be passed through untouched — overwriting
+        // them corrupts what the pipeline configures from them.
+        int[] recorded = storedSize(recording);
+        if (recorded != null && recorded[0] > 0 && recorded[1] > 0) {
+            if (reportedA == recorded[0] && reportedB == recorded[1]) {
+                sVideoSizeA = sPendingVideoW;
+                sVideoSizeB = sPendingVideoH;
+                sVideoSizeApplied = true;
+            } else if (reportedA == recorded[1] && reportedB == recorded[0]) {
+                sVideoSizeA = sPendingVideoH;
+                sVideoSizeB = sPendingVideoW;
+                sVideoSizeApplied = true;
+            }
+        }
+        log("video replaced; recording=" + (recorded != null ? recorded[0] + "x" + recorded[1] : "?")
+                + " reported=" + reportedA + "x" + reportedB
+                + (sVideoSizeApplied ? " -> " + sVideoSizeA + "x" + sVideoSizeB : " kept"));
+        sPendingVideoFile = null;
+        sPendingVideoThumb = null;
+        sPendingVideoSource = null;
+        MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+        return replacement;
+    }
+
+    /** Stored (pre-rotation) dimensions of a video file, or null. */
+    private static int[] storedSize(File video) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(video.getAbsolutePath());
+            int w = (int) parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int h = (int) parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            return new int[]{w, h};
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** First reported dimension: the replacement's when replaced, else the original. */
+    public static synchronized int videoSizeA(int original) {
+        return sVideoSizeApplied ? sVideoSizeA : original;
+    }
+
+    /** Second reported dimension, see {@link #videoSizeA(int)}. */
+    public static synchronized int videoSizeB(int original) {
+        return sVideoSizeApplied ? sVideoSizeB : original;
+    }
+
+
+    private static Bitmap decodeImage(Context context, Uri uri) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            int sample = 1;
+            int largest = Math.max(bounds.outWidth, bounds.outHeight);
+            while (largest / sample > MAX_IMAGE_SIDE) sample *= 2;
+
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap bitmap;
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri)) {
+                bitmap = BitmapFactory.decodeStream(in, null, options);
+            }
+            return bitmap != null ? applyExifOrientation(context, uri, bitmap) : null;
+        } catch (Throwable t) {
+            log("decodeImage failed", t);
+            return null;
+        }
+    }
+
+    private static Bitmap applyExifOrientation(Context context, Uri uri, Bitmap bitmap) {
+        try {
+            android.media.ExifInterface exif;
+            try (java.io.InputStream in = context.getContentResolver().openInputStream(uri)) {
+                exif = new android.media.ExifInterface(in);
+            }
+            int orientation = exif.getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL);
+            android.graphics.Matrix matrix = new android.graphics.Matrix();
+            switch (orientation) {
+                case android.media.ExifInterface.ORIENTATION_ROTATE_90: matrix.postRotate(90); break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_180: matrix.postRotate(180); break;
+                case android.media.ExifInterface.ORIENTATION_ROTATE_270: matrix.postRotate(270); break;
+                case android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL: matrix.postScale(-1, 1); break;
+                case android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL: matrix.postScale(1, -1); break;
+                default: return bitmap;
+            }
+            Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+            if (rotated != bitmap) bitmap.recycle();
+            return rotated;
+        } catch (Throwable t) {
+            return bitmap;
+        }
+    }
+
+    /** Public log entry for the picker fragment. */
+    public static void logPublic(String message) {
+        log(message);
+    }
+
+    /**
+     * Called by the patched capture lambda with the camera's bitmap. When an
+     * image was picked, a mutable copy of it is returned instead and released
+     * (one capture only). A copy is handed out because the app draws on and
+     * recycles the bitmaps it owns.
+     */
+    public static synchronized Bitmap substituteCaptured(Bitmap original) {
+        Bitmap source = sPendingBitmap;
+        if (source == null || source.isRecycled()) return original;
+        Bitmap result = cropToFraming(source);
+        if (result == null) result = source.copy(Bitmap.Config.ARGB_8888, true);
+        sPendingBitmap = null;
+        sPendingVideoThumb = null;
+        MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+        if (result == null) {
+            log("photo substitution failed; using the camera image");
+            return original;
+        }
+        log("photo substituted " + result.getWidth() + "x" + result.getHeight()
+                + " zoom=" + sFrameZoom);
+        return result;
+    }
+
+    /**
+     * The square the preview shows through the cutout, cropped from the full
+     * resolution photo using the same zoom/pan the matrix uses on screen.
+     */
+    private static Bitmap cropToFraming(Bitmap source) {
+        try {
+            int bw = source.getWidth();
+            int bh = source.getHeight();
+            float k = Math.max(1f / bw, 1f / bh) * sFrameZoom;
+            float ox = (0.5f + sFramePanX) - k * bw / 2f;
+            float oy = (0.5f + sFramePanY) - k * bh / 2f;
+            ox = Math.max(1f - k * bw, Math.min(0f, ox));
+            oy = Math.max(1f - k * bh, Math.min(0f, oy));
+            int x0 = Math.max(0, Math.round(-ox / k));
+            int y0 = Math.max(0, Math.round(-oy / k));
+            int x1 = Math.min(bw, Math.round((1f - ox) / k));
+            int y1 = Math.min(bh, Math.round((1f - oy) / k));
+            int side = Math.min(x1 - x0, y1 - y0);
+            if (side <= 0) return null;
+            int cx = x0 + (x1 - x0 - side) / 2;
+            int cy = y0 + (y1 - y0 - side) / 2;
+            Bitmap cropped = Bitmap.createBitmap(source, cx, cy, side, side);
+            if (cropped == source) {
+                cropped = source.copy(Bitmap.Config.ARGB_8888, true);
+            } else {
+                Bitmap mutable = cropped.copy(Bitmap.Config.ARGB_8888, true);
+                cropped.recycle();
+                cropped = mutable;
+            }
+            return cropped;
+        } catch (Throwable t) {
+            log("crop failed", t);
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Header button resources (resolved by name; ids shift between builds)
+    // ------------------------------------------------------------------
+
+    /** Animation resource id, resolved by name. */
+    public static int animId(String name) {
+        return resolveId(name, "anim");
+    }
+
+    private static int resolveId(String name, String type) {
+        try {
+            Context context = appContext();
+            if (context == null) return 0;
+            int id = context.getResources().getIdentifier(name, type, context.getPackageName());
+            if (id == 0) log("resource not found: " + type + "/" + name);
+            return id;
+        } catch (Throwable t) {
+            log("resolveId failed for " + name, t);
+            return 0;
+        }
+    }
+
+    private static Context appContext() {
+        Activity activity = activityRef.get();
+        return activity != null ? activity.getApplicationContext() : null;
+    }
+
+    private static void log(String message) {
+        Log.i(TAG, message);
+    }
+
+    private static void log(String message, Throwable t) {
+        Log.w(TAG, message, t);
+    }
+}

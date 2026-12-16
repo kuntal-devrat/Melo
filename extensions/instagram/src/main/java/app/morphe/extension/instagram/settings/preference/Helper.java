@@ -232,6 +232,13 @@ public class Helper {
                         confirmEnableNotesCustomColor(preference, previousValue);
                         return false;
                     }
+                    if (Settings.INSTANTS_ALLOW_LONG_VIDEOS.key.equals(key)
+                            && val
+                            && !SharedPref.getBooleanPref(Settings.INSTANTS_ALLOW_LONG_VIDEOS)
+                            && context instanceof Activity) {
+                        confirmEnableInstantsLongVideos(preference, previousValue);
+                        return false;
+                    }
                     saved = SharedPref.setBooleanPref(key, val);
                 } else if (newValClass.equals("String")) {
                     String val = (String) newValue;
@@ -269,6 +276,23 @@ public class Helper {
                 .setNegativeButton(str("piko_cancel"), null)
                 .setPositiveButton(str("piko_notes_risk_enable"), (dialog, which) -> {
                     String key = Settings.ENABLE_NOTES_CUSTOM_TEXT_COLOR.key;
+                    if (SharedPref.setBooleanPref(key, true)) {
+                        SettingsRestart.markChanged(key, previousValue, Boolean.TRUE);
+                        if (preference instanceof SwitchPreference) {
+                            ((SwitchPreference) preference).setChecked(true);
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void confirmEnableInstantsLongVideos(Preference preference, Object previousValue) {
+        new AlertDialog.Builder(InstagramPreferenceStyle.dialogContext(context))
+                .setTitle(str("piko_instants_long_risk_warning_title"))
+                .setMessage(str("piko_instants_long_risk_warning_message"))
+                .setNegativeButton(str("piko_cancel"), null)
+                .setPositiveButton(str("piko_instants_long_risk_enable"), (dialog, which) -> {
+                    String key = Settings.INSTANTS_ALLOW_LONG_VIDEOS.key;
                     if (SharedPref.setBooleanPref(key, true)) {
                         SettingsRestart.markChanged(key, previousValue, Boolean.TRUE);
                         if (preference instanceof SwitchPreference) {

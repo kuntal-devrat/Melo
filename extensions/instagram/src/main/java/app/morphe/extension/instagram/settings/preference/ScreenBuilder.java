@@ -1272,6 +1272,15 @@ public class ScreenBuilder {
                     )
             );
         }
+        if (SettingsStatus.instantsGallery) {
+            addPreference(
+                    helper.switchPreference(
+                            str("piko_instants_allow_long_videos"),
+                            str("piko_instants_allow_long_videos_desc"),
+                            Settings.INSTANTS_ALLOW_LONG_VIDEOS
+                    )
+            );
+        }
     }
 
     public void buildDownloadSection() {
@@ -1703,7 +1712,7 @@ public class ScreenBuilder {
             addHomeCategory(Constants.PIKO_FRAGMENT_STORY);
         }
 
-        if (SettingsStatus.instantsDownload){
+        if (SettingsStatus.instantsDownload || SettingsStatus.instantsGallery){
             addHomeCategory(Constants.PIKO_FRAGMENT_INSTANTS);
         }
 
