@@ -863,6 +863,10 @@ public final class InstantsGalleryHelper {
     /** Called from the injected header button when it is pressed. */
     public static void onHeaderButtonClicked() {
         log("header button clicked");
+        if (sVideoProcessing) {
+            log("picker not opened: video conversion in progress");
+            return;
+        }
         Activity activity = activityRef.get();
         if (activity == null) {
             log("no activity; picker not opened");
@@ -883,19 +887,15 @@ public final class InstantsGalleryHelper {
      * pending media for the next shutter press.
      */
     public static void handlePickedUri(final Context context, final Uri uri) {
+        if (sVideoProcessing) {
+            log("pick ignored: video conversion in progress");
+            return;
+        }
         final int session = sCameraSession;
         final int pickId = ++sPickId;
-        // A new pick cancels any conversion in progress; the previous pending
-        // pick is only replaced once the new selection is accepted.
-        sVideoProcessing = false;
         new Thread(() -> {
             try {
                 if (!isCurrentPick(session, pickId)) return;
-                // A new pick starts with a fresh framing; re-showing the same
-                // pick later keeps whatever the user framed.
-                MAIN.post(() -> {
-                    if (isCurrentPick(session, pickId)) resetFraming();
-                });
                 String type = context.getContentResolver().getType(uri);
                 if (type != null && type.startsWith("video/")) {
                     loadVideo(context, uri, session, pickId);
@@ -913,8 +913,12 @@ public final class InstantsGalleryHelper {
                 discardPendingVideoFiles();
                 sPendingBitmap = bitmap;
                 log("picked image " + bitmap.getWidth() + "x" + bitmap.getHeight());
+                // Only an accepted new photo starts unframed; a rejected
+                // pick or a re-shown preview keeps the current framing.
                 MAIN.post(() -> {
-                    if (isCurrentPick(session, pickId)) showPreviewOverlay();
+                    if (!isCurrentPick(session, pickId)) return;
+                    resetFraming();
+                    showPreviewOverlay();
                 });
             } catch (Throwable t) {
                 log("handling picked uri failed", t);
