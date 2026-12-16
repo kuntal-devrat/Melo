@@ -215,6 +215,8 @@ public final class InstantsGalleryHelper {
         log("camera closed");
         // A pick only belongs to its own camera session.
         sPendingBitmap = null;
+        final File videoFile = sPendingVideoFile;
+        final File videoSource = sPendingVideoSource;
         sPendingVideoFile = null;
         sPendingVideoThumb = null;
         sPendingVideoSource = null;
@@ -222,7 +224,13 @@ public final class InstantsGalleryHelper {
         sFramePanX = 0f;
         sFramePanY = 0f;
         removeGalleryButton();
-        MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+        MAIN.post(() -> {
+            removePreviewOverlay();
+            deletePickedFile(videoFile);
+            if (videoSource != null && !videoSource.equals(videoFile)) {
+                deletePickedFile(videoSource);
+            }
+        });
     }
 
     /**
@@ -417,11 +425,28 @@ public final class InstantsGalleryHelper {
     private static void clearPendingPick() {
         sPickId++;
         sPendingBitmap = null;
-        sPendingVideoFile = null;
-        sPendingVideoThumb = null;
-        sPendingVideoSource = null;
         removePreviewOverlay();
+        discardPendingVideoFiles();
         log("pick cleared from a camera button");
+    }
+
+    /** Deletes a temporary file created by the pick flow (never user media). */
+    private static void deletePickedFile(File file) {
+        if (file == null) return;
+        if (!file.getName().startsWith("picked_")) return;
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+
+    /** Drops the pending video and deletes the temporary files it owned. */
+    private static void discardPendingVideoFiles() {
+        File file = sPendingVideoFile;
+        File source = sPendingVideoSource;
+        sPendingVideoFile = null;
+        sPendingVideoSource = null;
+        sPendingVideoThumb = null;
+        deletePickedFile(file);
+        if (source != null && !source.equals(file)) deletePickedFile(source);
     }
 
     /**
@@ -816,6 +841,8 @@ public final class InstantsGalleryHelper {
     public static void handlePickedUri(final Context context, final Uri uri) {
         final int session = sCameraSession;
         final int pickId = ++sPickId;
+        // A new pick supersedes the pending one and its temporary files.
+        discardPendingVideoFiles();
         new Thread(() -> {
             try {
                 if (!isCurrentPick(session, pickId)) return;
@@ -841,6 +868,7 @@ public final class InstantsGalleryHelper {
                 sPendingBitmap = bitmap;
                 sPendingVideoThumb = null;
                 sPendingVideoSource = null;
+                sPendingVideoFile = null;
                 log("picked image " + bitmap.getWidth() + "x" + bitmap.getHeight());
                 MAIN.post(() -> {
                     if (isCurrentPick(session, pickId)) showPreviewOverlay();
@@ -864,6 +892,8 @@ public final class InstantsGalleryHelper {
      * capture pipeline can work from it like it works from a recording.
      */
     private static void loadVideo(Context context, Uri uri, int session, int pickId) {
+        File out = null;
+        boolean committed = false;
         try {
             // External cache keeps the file inspectable via adb while debugging.
             File base = context.getExternalCacheDir() != null
@@ -874,7 +904,7 @@ public final class InstantsGalleryHelper {
                 log("video cache dir unavailable");
                 return;
             }
-            File out = new File(dir, "picked_" + System.currentTimeMillis() + ".mp4");
+            out = new File(dir, "picked_" + System.currentTimeMillis() + ".mp4");
             try (java.io.InputStream in = context.getContentResolver().openInputStream(uri);
                  java.io.OutputStream os = new java.io.FileOutputStream(out)) {
                 if (in == null) throw new IllegalStateException("no stream for " + uri);
@@ -910,14 +940,10 @@ public final class InstantsGalleryHelper {
             long maxDuration = maxVideoDurationMs();
             if (durationMs > maxDuration) {
                 log("picked video too long: " + durationMs + "ms (max " + maxDuration + ")");
-                //noinspection ResultOfMethodCallIgnored
-                out.delete();
                 return;
             }
             if (!isCurrentPick(session, pickId)) {
                 log("stale picked video ignored");
-                //noinspection ResultOfMethodCallIgnored
-                out.delete();
                 return;
             }
             // Show the preview as soon as the first frame is decoded — the
@@ -942,32 +968,40 @@ public final class InstantsGalleryHelper {
                 boolean ok = InstantsVideoTranscoder.transcode(out, converted, (int) rotated);
                 log("transcode " + codec + " -> h264: " + ok);
                 if (ok && converted.length() > 0) {
-                    //noinspection ResultOfMethodCallIgnored
-                    out.delete();
+                    deletePickedFile(out);
                     out = converted;
                     String[] transcoded = readSize(out);
                     width = (int) parseLong(transcoded[0]);
                     height = (int) parseLong(transcoded[1]);
                     codec = "h264-transcoded";
                 } else {
-                    //noinspection ResultOfMethodCallIgnored
-                    converted.delete();
+                    deletePickedFile(converted);
                 }
             }
 
             if (!isCurrentPick(session, pickId)) {
                 log("stale picked video ignored before commit");
-                //noinspection ResultOfMethodCallIgnored
-                out.delete();
                 return;
             }
             sPendingVideoFile = out;
             sPendingVideoSource = out;
+            committed = true;
             log("picked video " + width + "x" + height + " " + durationMs + "ms"
                     + " " + out.length() + " bytes"
                     + " codec=" + codec);
         } catch (Throwable t) {
             log("video load failed", t);
+        } finally {
+            // Any temp file we did not hand off stays ours to delete; a
+            // committed video is now owned by the pending pick lifecycle.
+            if (!committed && out != null) {
+                if (out.equals(sPendingVideoSource)) {
+                    // The preview already pointed at it: drop the broken pick.
+                    discardPendingVideoFiles();
+                } else {
+                    deletePickedFile(out);
+                }
+            }
         }
     }
 
@@ -1093,6 +1127,9 @@ public final class InstantsGalleryHelper {
         log("video replaced; recording=" + (recorded != null ? recorded[0] + "x" + recorded[1] : "?")
                 + " reported=" + reportedA + "x" + reportedB
                 + (sVideoSizeApplied ? " -> " + sVideoSizeA + "x" + sVideoSizeB : " kept"));
+        // The replacement file's ownership transfers to the app pipeline on
+        // return; only the pending references are dropped here.
+        sPickId++;
         sPendingVideoFile = null;
         sPendingVideoThumb = null;
         sPendingVideoSource = null;
