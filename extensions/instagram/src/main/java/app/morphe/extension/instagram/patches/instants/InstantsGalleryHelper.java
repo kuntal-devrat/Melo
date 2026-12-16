@@ -479,9 +479,6 @@ public final class InstantsGalleryHelper {
         preview.setBackgroundColor(0xFF000000);
         if (cut != null) {
             preview.setScaleType(ImageView.ScaleType.MATRIX);
-            sFrameZoom = 1f;
-            sFramePanX = 0f;
-            sFramePanY = 0f;
             applyFramingMatrix(preview, pending.getWidth(), pending.getHeight(), cut);
         } else {
             preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -786,6 +783,9 @@ public final class InstantsGalleryHelper {
     public static void handlePickedUri(final Context context, final Uri uri) {
         new Thread(() -> {
             try {
+                // A new pick starts with a fresh framing; re-showing the same
+                // pick later keeps whatever the user framed.
+                resetFraming();
                 String type = context.getContentResolver().getType(uri);
                 if (type != null && type.startsWith("video/")) {
                     loadVideo(context, uri);
