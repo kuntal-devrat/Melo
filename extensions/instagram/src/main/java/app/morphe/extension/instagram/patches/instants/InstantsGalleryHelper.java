@@ -750,7 +750,13 @@ public final class InstantsGalleryHelper {
         }
     }
 
-    /** One-finger drag frames the photo; a tap (or double tap) resets it. */
+    /** Max framing zoom: enough to crop into a photo, never past pixel mush. */
+    private static final float MAX_FRAME_ZOOM = 4f;
+
+    /**
+     * Frames the photo: one-finger drag pans, two-finger pinch zooms (and
+     * pans with the moving focus), a tap (or double tap) resets it.
+     */
     private static void attachFramingGestures(final View touch, final ImageView preview, final int[] cut) {
         final android.view.GestureDetector taps = new android.view.GestureDetector(touch.getContext(),
                 new android.view.GestureDetector.SimpleOnGestureListener() {
@@ -771,6 +777,46 @@ public final class InstantsGalleryHelper {
                         return true;
                     }
                 });
+        final android.view.ScaleGestureDetector pinch =
+                new android.view.ScaleGestureDetector(touch.getContext(),
+                        new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                            private float lastFocusX = Float.NaN;
+                            private float lastFocusY = Float.NaN;
+
+                            @Override
+                            public boolean onScaleBegin(android.view.ScaleGestureDetector detector) {
+                                lastFocusX = detector.getFocusX();
+                                lastFocusY = detector.getFocusY();
+                                return true;
+                            }
+
+                            @Override
+                            public boolean onScale(android.view.ScaleGestureDetector detector) {
+                                float side = cut[2];
+                                float oldZoom = sFrameZoom;
+                                float newZoom = Math.max(1f, Math.min(MAX_FRAME_ZOOM,
+                                        oldZoom * detector.getScaleFactor()));
+                                // Zoom around the pinch focus: the image point under
+                                // the fingers stays under them.
+                                float u = detector.getFocusX() / side - 0.5f;
+                                float v = detector.getFocusY() / side - 0.5f;
+                                if (newZoom != oldZoom) {
+                                    float factor = newZoom / oldZoom;
+                                    sFramePanX = u * (1f - factor) + factor * sFramePanX;
+                                    sFramePanY = v * (1f - factor) + factor * sFramePanY;
+                                    sFrameZoom = newZoom;
+                                }
+                                // Two fingers moving together pan the image too.
+                                if (!Float.isNaN(lastFocusX) && !Float.isNaN(lastFocusY)) {
+                                    sFramePanX += (detector.getFocusX() - lastFocusX) / side;
+                                    sFramePanY += (detector.getFocusY() - lastFocusY) / side;
+                                }
+                                lastFocusX = detector.getFocusX();
+                                lastFocusY = detector.getFocusY();
+                                applyFramingToPreview(preview, cut);
+                                return true;
+                            }
+                        });
         touch.setOnTouchListener(new View.OnTouchListener() {
             private float lastX, lastY;
             private boolean dragging;
@@ -778,6 +824,7 @@ public final class InstantsGalleryHelper {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 taps.onTouchEvent(event);
+                pinch.onTouchEvent(event);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         lastX = event.getX();
@@ -788,7 +835,7 @@ public final class InstantsGalleryHelper {
                         dragging = false;
                         break;
                     case MotionEvent.ACTION_MOVE:
-                        if (dragging && event.getPointerCount() == 1) {
+                        if (dragging && event.getPointerCount() == 1 && !pinch.isInProgress()) {
                             float x = event.getX();
                             float y = event.getY();
                             sFramePanX += (x - lastX) / cut[2];
@@ -796,6 +843,16 @@ public final class InstantsGalleryHelper {
                             lastX = x;
                             lastY = y;
                             applyFramingToPreview(preview, cut);
+                        }
+                        break;
+                    case MotionEvent.ACTION_POINTER_UP:
+                        // Lifting one finger of a pinch: keep panning with the
+                        // remaining finger from its current position.
+                        int keep = event.getActionIndex() == 0 ? 1 : 0;
+                        if (event.getPointerCount() > keep) {
+                            lastX = event.getX(keep);
+                            lastY = event.getY(keep);
+                            dragging = true;
                         }
                         break;
                     case MotionEvent.ACTION_UP:
