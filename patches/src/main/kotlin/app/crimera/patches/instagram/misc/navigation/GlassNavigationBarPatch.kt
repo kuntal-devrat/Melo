@@ -46,6 +46,9 @@ private object UseSurfaceViewFingerprint : Fingerprint(
  * run inside a separate Dialog window outside {@code bottom_sheet_container}.
  */
 private object IgCdsBottomSheetDialogFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Landroid/app/Dialog;",
+    parameters = listOf("Landroid/os/Bundle;"),
     strings = listOf("onCreateDialog() is not supported for CDS full screen."),
 )
 

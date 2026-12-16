@@ -172,8 +172,12 @@ public final class LiquidGlassNavBar {
         if (fragment == null || !effectsActive() || !glassOtherSheets()) return;
         try {
             Dialog dialog = extractCdsDialog(fragment);
+            if (dialog == null || dialog.getWindow() == null) return;
             View sheetView = extractFragmentView(fragment);
-            if (dialog == null || sheetView == null) return;
+            if (sheetView == null) {
+                sheetView = dialog.findViewById(android.R.id.content);
+            }
+            if (sheetView == null) return;
             Activity host = unwrapActivity(dialog.getContext());
             if (host == null) host = fallbackActivity;
             if (host == null) return;

@@ -606,6 +606,10 @@ public class Pref {
         return SharedPref.getBooleanPref(Settings.REEL_SEEK_BAR_PHOTOS) && SettingsStatus.reelSeekBar;
     }
 
+    public static boolean reelNoLongPressMenu() {
+        return SharedPref.getBooleanPref(Settings.REEL_NO_LONG_PRESS_MENU) && SettingsStatus.reelNoLongPressMenu;
+    }
+
     public static int reelSeekBarOffsetDp() {
         if (!reelSeekBar()) return 0;
         return parseIntClamped(SharedPref.getStringPref(Settings.REEL_SEEK_BAR_OFFSET_DP), 0, 0, 8);

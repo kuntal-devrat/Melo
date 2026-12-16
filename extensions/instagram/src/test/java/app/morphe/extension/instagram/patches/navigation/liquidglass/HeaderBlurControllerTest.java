@@ -1,6 +1,7 @@
 package app.morphe.extension.instagram.patches.navigation.liquidglass;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
@@ -154,6 +155,31 @@ public class HeaderBlurControllerTest {
         Shadows.shadowOf(activity.getMainLooper()).idle();
 
         assertEquals(-99, scrolledY[0]);
+    }
+
+    @Test
+    public void emptyOrInvisibleStoriesTrayHasNoVisibleChild() {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
+        Activity activity = controller.get();
+        FrameLayout tray = new FrameLayout(activity);
+        assertFalse(HeaderBlurController.hasVisibleChild(tray));
+
+        View hiddenChild = new View(activity);
+        hiddenChild.setVisibility(View.GONE);
+        hiddenChild.layout(0, 0, 100, 100);
+        tray.addView(hiddenChild);
+        assertFalse(HeaderBlurController.hasVisibleChild(tray));
+
+        View transparentChild = new View(activity);
+        transparentChild.setAlpha(0f);
+        transparentChild.layout(0, 0, 100, 100);
+        tray.addView(transparentChild);
+        assertFalse(HeaderBlurController.hasVisibleChild(tray));
+
+        View visibleChild = new View(activity);
+        visibleChild.layout(0, 0, 100, 100);
+        tray.addView(visibleChild);
+        assertTrue(HeaderBlurController.hasVisibleChild(tray));
     }
 
     private static Object newTopShift(View container, View list) throws Exception {

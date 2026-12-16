@@ -34,6 +34,7 @@ Ported HushGram Features & PR Attributions:
 - Keep a seek bar on Reels: HushGram contributors
 - Find the reel you came from (crimera/piko#2476): PrathxmOp & HushGram contributors
 - Save chat photos and videos (SysAdminDoc/HushGram#1040): jizzy002 & HushGram contributors
+- No menu on a long press (SysAdminDoc/HushGram#187): HushGram contributors
 All individual feature ports and community PR ports are credited in CREDITS.md,
 README.md, and per-file source headers.
 
@@ -49,3 +50,22 @@ https://github.com/SysAdminDoc/hushfeed
 Copyright 2026 Hushfeed contributors
 The App lock patch (ported via crimera/piko#2245 and #2318) is derived from
 Hushfeed, licensed under the GNU General Public License v3.0.
+
+=============
+
+Third-party code: material-color-utilities
+-------------------------------------------
+
+The files under extensions/instagram/src/main/java/app/morphe/extension/instagram/theme/mcu/
+and extensions/instagram/src/test/java/app/morphe/extension/instagram/theme/mcu/
+are derived from material-color-utilities (https://github.com/material-foundation/material-color-utilities,
+java/, commit fac5217ed82f8e9674d4b23e590afd33862fcd2b).
+They were modified by piko: their package and imports were changed. Each modified file
+says so below its license header.
+SeedPalette.averageArgb is adapted from TonalPalette.averageArgb (Copyright 2021 Google LLC).
+
+Copyright Google LLC
+Licensed under the Apache License, Version 2.0. The full license text is in
+extensions/instagram/src/main/java/app/morphe/extension/instagram/theme/mcu/LICENSE.
+The patch bundle includes it at licenses/material-color-utilities/LICENSE.
+These files are not covered by the GPLv3 terms of the rest of this project.
