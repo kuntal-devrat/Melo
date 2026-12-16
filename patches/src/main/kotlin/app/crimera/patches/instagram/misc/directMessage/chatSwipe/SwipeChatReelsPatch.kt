@@ -478,15 +478,17 @@ internal fun BytecodePatchContext.findChainLookup(found: ChainFilter, collector:
     val lookup = lookups.singleOrNull() ?: refuse("expected one lookup of $chain's reels asking its filter, found ${lookups.size}")
     val where = "$chain->${lookup.name}"
     val code = lookup.implementation!!.instructions.toList()
-    val first = code.firstOrNull()
-    val entries = (first as? ReferenceInstruction)?.reference as? FieldReference
-    if (first?.opcode != Opcode.IGET_OBJECT || entries == null || entries.definingClass != chain || entries.type != LIST ||
-        (first as TwoRegisterInstruction).registerB != lookup.localRegisterCount()
-    ) {
-        refuse("$where doesn't read the chain's list of messages first")
+    val thisReg = lookup.localRegisterCount()
+    val entryRead = code.withIndex().take(4).firstOrNull { (_, instr) ->
+        val field = (instr as? ReferenceInstruction)?.reference as? FieldReference
+        instr.opcode == Opcode.IGET_OBJECT && field != null && field.definingClass == chain && field.type == LIST &&
+            (instr as TwoRegisterInstruction).registerB == thisReg
+    } ?: refuse("$where doesn't read the chain's list of messages first")
+    val entries = (entryRead.value as ReferenceInstruction).reference as FieldReference
+    val list = (entryRead.value as TwoRegisterInstruction).registerA
+    if ((entryRead.index + 1 until code.size).any { code[it].writes(list) }) {
+        refuse("$where writes over its read of the chain's list")
     }
-    val list = (first as TwoRegisterInstruction).registerA
-    if ((1 until code.size).any { code[it].writes(list) }) refuse("$where writes over its read of the chain's list")
     val message = code.indices.firstNotNullOfOrNull { at ->
         val read = code[at]
         val field = (read as? ReferenceInstruction)?.reference as? FieldReference

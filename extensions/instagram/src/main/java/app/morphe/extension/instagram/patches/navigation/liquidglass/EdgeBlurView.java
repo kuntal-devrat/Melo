@@ -57,6 +57,7 @@ final class EdgeBlurView extends View {
     private static final float TOP_PAD_DP = 32f;
     private RenderNode[] levels;
     private Paint[] levelMasks;
+    private int levelW = -1, levelH = -1;
     private int maskHeight = -1;
     private boolean maskDark;
     private boolean dark;
@@ -226,6 +227,7 @@ final class EdgeBlurView extends View {
                 View child = parent.getChildAt(i);
                 if (child.getVisibility() != VISIBLE || child.getAlpha() == 0f) continue;
                 if (child instanceof EdgeBlurView) continue;
+                if (!intersects(child, originX, originY, w, rh)) continue;
                 int save = rc.save();
                 rc.translate(child.getLeft() + child.getTranslationX(), child.getTop() + child.getTranslationY());
                 child.draw(rc);
@@ -267,14 +269,17 @@ final class EdgeBlurView extends View {
                 levels[i].setRenderEffect(levelBlur(i, frost));
             }
         }
+        boolean recordLevels = levelW != nw || levelH != nh;
         for (int i = 0; i < levels.length; i++) {
             RenderNode level = levels[i];
-            level.setPosition(0, 0, nw, nh);
-            RecordingCanvas rc = level.beginRecording(nw, nh);
-            try {
-                rc.drawRenderNode(backdrop);
-            } finally {
-                level.endRecording();
+            if (recordLevels || !level.hasDisplayList()) {
+                level.setPosition(0, 0, nw, nh);
+                RecordingCanvas rc = level.beginRecording(nw, nh);
+                try {
+                    rc.drawRenderNode(backdrop);
+                } finally {
+                    level.endRecording();
+                }
             }
             int layer = canvas.saveLayer(0, 0, w, h, null);
             int s = canvas.save();
@@ -285,6 +290,14 @@ final class EdgeBlurView extends View {
             canvas.drawRect(0, 0, w, h, levelMasks[i]);
             canvas.restoreToCount(layer);
         }
+        levelW = nw;
+        levelH = nh;
+    }
+
+    private static boolean intersects(View v, float x, float y, int w, int h) {
+        float left = v.getLeft() + v.getTranslationX();
+        float top = v.getTop() + v.getTranslationY();
+        return left < x + w && left + v.getWidth() > x && top < y + h && top + v.getHeight() > y;
     }
 
     private void updateGradients(int h) {

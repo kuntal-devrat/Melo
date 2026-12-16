@@ -58,6 +58,7 @@ final class FrostedPillDrawable extends Drawable implements Drawable.Callback {
     private boolean hasBackdropBlur;
     private float backdropOffsetX;
     private float backdropOffsetY;
+    private float backdropScale = 1f;
 
     /**
      * @param circle       true to draw a centered circle (sized by {@link #setDiameterPx(float)} or min side)
@@ -116,10 +117,16 @@ final class FrostedPillDrawable extends Drawable implements Drawable.Callback {
     /** Attaches a pre-recorded, blurred RenderNode (in this drawable's coordinate space via offsets). */
     @SuppressLint("NewApi")
     void setBackdropNode(RenderNode node, boolean active, float offsetX, float offsetY) {
+        setBackdropNode(node, active, offsetX, offsetY, 1f);
+    }
+
+    @SuppressLint("NewApi")
+    void setBackdropNode(RenderNode node, boolean active, float offsetX, float offsetY, float scale) {
         this.backdropNode = node;
         this.hasBackdropBlur = active && node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
         this.backdropOffsetX = offsetX;
         this.backdropOffsetY = offsetY;
+        this.backdropScale = scale > 0f ? scale : 1f;
     }
 
     @Override
@@ -180,6 +187,10 @@ final class FrostedPillDrawable extends Drawable implements Drawable.Callback {
             clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
             canvas.clipPath(clipPath);
             canvas.translate(-backdropOffsetX, -backdropOffsetY);
+            if (backdropScale != 1f) {
+                float inv = 1f / backdropScale;
+                canvas.scale(inv, inv);
+            }
             canvas.drawRenderNode(backdropNode);
             canvas.restoreToCount(save);
         }
@@ -209,12 +220,12 @@ final class FrostedPillDrawable extends Drawable implements Drawable.Callback {
 
     private int computeFillColor() {
         if (mediaSurface) {
-            int alpha = hasBackdropBlur ? (pressed ? 0x7A : 0x5C) : (pressed ? 0x99 : 0x74);
+            int alpha = hasBackdropBlur ? (pressed ? 0x8E : 0x74) : (pressed ? 0x9E : 0x7E);
             return Color.argb(alpha, 16, 18, 22);
         }
         if (dark) {
-            int alpha = hasBackdropBlur ? (pressed ? 0x66 : 0x48) : (pressed ? 0x4A : 0x30);
-            return Color.argb(alpha, 255, 255, 255);
+            int alpha = hasBackdropBlur ? (pressed ? 0x6A : 0x4E) : (pressed ? 0x56 : 0x3E);
+            return Color.argb(alpha, 18, 20, 26);
         }
         int alpha = hasBackdropBlur ? (pressed ? 0xA8 : 0x86) : (pressed ? 0xCC : 0xA6);
         return Color.argb(alpha, 255, 255, 255);

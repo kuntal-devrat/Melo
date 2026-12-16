@@ -367,12 +367,11 @@ final class ShareSheetGlass {
             }
             if (session == null) {
                 float density = sheetRoot.getResources().getDisplayMetrics().density;
-                boolean isSheet = sheetRoot.getHeight() < dialogDecor.getHeight() * 0.96f
-                        || maxRadius(surfaceCornerRadii(sheetRoot)) > 2f * density;
-                if (!isSheet) return;
+                View target = resolveDialogSheetTarget(sheetRoot, dialogDecor, density);
+                if (target == null) return;
                 if (ids == null) ids = new Ids(hostActivity);
-                session = new Session(hostActivity, ids, null, null, sheetRoot, dialogDecor, hostDecor, false, true, true);
-            } else if (!session.isFor(null, sheetRoot)) {
+                session = new Session(hostActivity, ids, null, null, target, dialogDecor, hostDecor, false, true, true);
+            } else if (!session.isFor(null, session.contentView())) {
                 endSession();
                 return;
             }
@@ -389,6 +388,31 @@ final class ShareSheetGlass {
                 }
             }
         }
+    }
+
+    private static View resolveDialogSheetTarget(View sheetRoot, View dialogDecor, float density) {
+        if (sheetRoot.getHeight() < dialogDecor.getHeight() * 0.96f
+                || maxRadius(surfaceCornerRadii(sheetRoot)) > 2f * density) {
+            return sheetRoot;
+        }
+        return findSubHeightDialogSheet(sheetRoot, dialogDecor.getHeight(), sheetRoot.getWidth(), density, 0);
+    }
+
+    private static View findSubHeightDialogSheet(
+            View v, int decorH, int rootW, float density, int depth) {
+        if (v.getVisibility() != View.VISIBLE || depth > 4) return null;
+        if (depth > 0 && v.getWidth() >= rootW * 0.7f && v.getHeight() > 0) {
+            if (v.getHeight() < decorH * 0.96f || maxRadius(surfaceCornerRadii(v)) > 2f * density) {
+                return v;
+            }
+        }
+        if (!(v instanceof ViewGroup)) return null;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0, n = g.getChildCount(); i < n; i++) {
+            View found = findSubHeightDialogSheet(g.getChildAt(i), decorH, rootW, density, depth + 1);
+            if (found != null) return found;
+        }
+        return null;
     }
 
     /** What a view looked like before the sheet was styled. */
@@ -452,18 +476,46 @@ final class ShareSheetGlass {
     private static final class SavedDecorPaint {
         final Paint paint;
         final int color;
+        final android.graphics.Shader shader;
+        int styledGlassColor;
         final WeakReference<View> list;
 
-        SavedDecorPaint(Paint paint, int color, View list) {
+        SavedDecorPaint(Paint paint, int color, android.graphics.Shader shader, int styledGlassColor, View list) {
             this.paint = paint;
             this.color = color;
+            this.shader = shader;
+            this.styledGlassColor = styledGlassColor;
             this.list = new WeakReference<>(list);
         }
 
         void restore() {
+            paint.setShader(shader);
             paint.setColor(color);
             View v = list.get();
             if (v != null) v.invalidate();
+        }
+    }
+
+    private static final class SavedDecorDrawable {
+        final Object holder;
+        final Field field;
+        final Drawable original;
+        final WeakReference<View> list;
+
+        SavedDecorDrawable(Object holder, Field field, Drawable original, View list) {
+            this.holder = holder;
+            this.field = field;
+            this.original = original;
+            this.list = new WeakReference<>(list);
+        }
+
+        void restore() {
+            try {
+                field.set(holder, original);
+                View v = list.get();
+                if (v != null) v.invalidate();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -528,6 +580,7 @@ final class ShareSheetGlass {
         private final boolean glassButtons, glassField;
         private final ArrayList<Saved> saved = new ArrayList<>();
         private final ArrayList<SavedDecorPaint> savedDecorPaints = new ArrayList<>();
+        private final ArrayList<SavedDecorDrawable> savedDecorDrawables = new ArrayList<>();
 
         private ShareGlassDrawable glass;
         private ShareGlassDrawable.Band band;
@@ -566,6 +619,10 @@ final class ShareSheetGlass {
             this.density = activity.getResources().getDisplayMetrics().density;
             this.glassButtons = !generic && (comments || GlassLook.shareButtons());
             this.glassField = generic || !comments || GlassLook.commentsField();
+        }
+
+        View contentView() {
+            return content;
         }
 
         boolean isFor(View panel, View content) {
@@ -722,7 +779,7 @@ final class ShareSheetGlass {
                 save(v);
                 applyGlassCardOrClear(v, width, generic, content.getHeight(), dark, density);
             }
-            int maxDepth = generic ? 14 : 6;
+            int maxDepth = generic ? 24 : 6;
             if (depth >= maxDepth || !(v instanceof ViewGroup) || (!generic && isList(v))) return;
             if (v.getId() == ids.stickySearch) return;
             ViewGroup g = (ViewGroup) v;
@@ -761,7 +818,7 @@ final class ShareSheetGlass {
                     v.setBackground(new RowPress(dark));
                 }
             }
-            if (depth >= 10 || !(v instanceof ViewGroup)) return;
+            if (depth >= 16 || !(v instanceof ViewGroup)) return;
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) clearGenericRow(g.getChildAt(i), width, depth + 1);
         }
@@ -771,18 +828,18 @@ final class ShareSheetGlass {
             if (v instanceof android.widget.CompoundButton) {
                 return false;
             }
-            if (v instanceof android.widget.Button && (!isGeneric || v.getWidth() >= width * 0.96f)) {
+            if (v instanceof android.widget.Button && !isGeneric) {
                 return false;
             }
             if (isCardViewWithNeutralBg(v)) {
-                return v.getWidth() >= width * 0.22f;
+                return v.getWidth() >= width * 0.18f;
             }
             Drawable bg = v.getBackground();
             if (bg == null || bg instanceof GlassCardDrawable || bg instanceof RowPress || bg instanceof ShareCapsuleDrawable) {
                 return false;
             }
             boolean sizeOk = v.getWidth() >= width * 0.5f;
-            if (!sizeOk && isGeneric && v.getWidth() >= Math.max(width * 0.22f, Math.round(48 * d))
+            if (!sizeOk && isGeneric && v.getWidth() >= Math.max(width * 0.18f, Math.round(48 * d))
                     && v.getHeight() >= Math.round(36 * d)) {
                 sizeOk = maxRadius(surfaceCornerRadii(v)) > 2f * d;
             }
@@ -843,6 +900,7 @@ final class ShareSheetGlass {
                     Object dec = decors.get(i);
                     if (dec == null || dec.getClass().getName().contains("Divider")) continue;
                     styleDecorPaints(dec, list, glassColor);
+                    styleDecorDrawables(dec, list, isDark);
                 }
             } catch (Throwable ignored) {
             }
@@ -886,22 +944,67 @@ final class ShareSheetGlass {
                         if (p == null) continue;
                         SavedDecorPaint existing = findSavedDecorPaint(p);
                         if (existing != null) {
-                            if (p.getColor() != glassColor) {
-                                p.setColor(glassColor);
+                            if (existing.styledGlassColor != glassColor || p.getShader() == null) {
+                                existing.styledGlassColor = glassColor;
+                                p.setShader(makeSolidGlassShader(glassColor));
+                                p.setColor(Color.WHITE);
                                 list.invalidate();
                             }
                             continue;
                         }
                         if (p.getStyle() == Paint.Style.FILL && p.getShader() == null
                                 && isNeutralOpaqueColor(p.getColor())) {
-                            savedDecorPaints.add(new SavedDecorPaint(p, p.getColor(), list));
-                            p.setColor(glassColor);
+                            // Some Instagram ItemDecorations (e.g. story mimicry menu) reset paint.setColor(...)
+                            // inside onDraw(); attaching a Shader keeps the translucent glass color active even
+                            // when onDraw() overwrites the Paint's solid RGB color with full-alpha opaque gray.
+                            savedDecorPaints.add(new SavedDecorPaint(p, p.getColor(), p.getShader(), glassColor, list));
+                            p.setShader(makeSolidGlassShader(glassColor));
+                            p.setColor(Color.WHITE);
                             list.invalidate();
                         }
                     } catch (Throwable ignored) {
                     }
                 }
             }
+        }
+
+        private void styleDecorDrawables(Object dec, ViewGroup list, boolean isDark) {
+            for (Class<?> c = dec.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : c.getDeclaredFields()) {
+                    if (!Drawable.class.isAssignableFrom(f.getType())) continue;
+                    try {
+                        f.setAccessible(true);
+                        Drawable d = (Drawable) f.get(dec);
+                        if (d == null || d instanceof GlassCardDrawable || hasSavedDecorDrawable(dec, f)) {
+                            continue;
+                        }
+                        if (isOpaqueish(d) && isNeutralBackground(d)) {
+                            float[] radii = cornerRadiiOf(d);
+                            if (maxRadius(radii) > 2f * density) {
+                                savedDecorDrawables.add(new SavedDecorDrawable(dec, f, d, list));
+                                Drawable glassCard = new GlassCardDrawable(isDark, radii, density);
+                                glassCard.setBounds(d.getBounds());
+                                f.set(dec, glassCard);
+                                list.invalidate();
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+
+        private boolean hasSavedDecorDrawable(Object holder, Field field) {
+            for (int i = 0, n = savedDecorDrawables.size(); i < n; i++) {
+                SavedDecorDrawable s = savedDecorDrawables.get(i);
+                if (s.holder == holder && s.field.equals(field)) return true;
+            }
+            return false;
+        }
+
+        private static android.graphics.Shader makeSolidGlassShader(int glassColor) {
+            return new android.graphics.LinearGradient(
+                    0f, 0f, 1f, 1f, glassColor, glassColor, android.graphics.Shader.TileMode.CLAMP);
         }
 
         private SavedDecorPaint findSavedDecorPaint(Paint p) {
@@ -916,7 +1019,7 @@ final class ShareSheetGlass {
             if (v instanceof ViewGroup && isList(v) && v.getVisibility() == View.VISIBLE) {
                 out.add((ViewGroup) v);
             }
-            if (depth >= 10 || !(v instanceof ViewGroup)) return;
+            if (depth >= 18 || !(v instanceof ViewGroup)) return;
             ViewGroup g = (ViewGroup) v;
             for (int i = 0, n = g.getChildCount(); i < n; i++) {
                 collectLists(g.getChildAt(i), depth + 1, out);
@@ -1160,6 +1263,14 @@ final class ShareSheetGlass {
                 decor.getOverlay().remove(strip);
                 strip = null;
             }
+            for (int i = savedDecorDrawables.size() - 1; i >= 0; i--) {
+                try {
+                    savedDecorDrawables.get(i).restore();
+                } catch (Throwable t) {
+                    Log.w(LiquidGlassNavBar.TAG, "Could not restore sheet decoration drawable", t);
+                }
+            }
+            savedDecorDrawables.clear();
             for (int i = savedDecorPaints.size() - 1; i >= 0; i--) {
                 try {
                     savedDecorPaints.get(i).restore();

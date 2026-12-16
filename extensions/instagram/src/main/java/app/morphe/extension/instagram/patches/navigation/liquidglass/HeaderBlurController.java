@@ -327,6 +327,8 @@ final class HeaderBlurController {
         if (now - lastScan > SCAN_INTERVAL_MS
                 || (now < scanEveryFrameUntil && headers.size() < headerIds.length)) {
             lastScan = now;
+            // Drop detached headers so Header->header back-references don't retain old fragments.
+            headers.entrySet().removeIf(e -> e.getKey() == null || !e.getKey().isAttachedToWindow());
             found.clear();
             collectHeaders(root);
             for (int i = 0; i < found.size(); i++) {
@@ -451,11 +453,11 @@ final class HeaderBlurController {
             unclipAbove(scroller, h.page);
         }
 
-        // The blur covers the status bar and the camera cutout, and fades out just below them.
-        // The header row sits over the content itself (its buttons have their glass circles).
-        // Its tail follows the Glass studio's Reach, so read that before sizing it.
+        // The blur covers the status bar, camera cutout, and full header row before fading out
+        // below it, so scrolled post headers/buttons never collide unblurred behind the logo.
         h.blur.syncLook();
-        int height = inset + cameraBottom(h.page) + h.blur.extraTop;
+        int headerEnd = Math.max(cameraBottom(h.page), Math.round(visibleBottom(h)));
+        int height = inset + headerEnd + h.blur.extraTop;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) h.blur.getLayoutParams();
         if ((wrapper.getHeight() > 0 && lp.height != height) || lp.topMargin != -inset) {
             if (wrapper.getHeight() > 0) lp.height = height;
@@ -559,7 +561,8 @@ final class HeaderBlurController {
             h.searchPill.setBackdropNode(null, false, 0f, 0f);
             return;
         }
-        int blurPx = Math.max(1, Math.round(12f * density));
+        float scale = 0.5f;
+        int blurPx = Math.max(1, Math.round(12f * density * scale));
         if (h.searchBackdrop == null) {
             h.searchBackdrop = new android.graphics.RenderNode("ExploreSearchBackdrop");
         }
@@ -572,12 +575,15 @@ final class HeaderBlurController {
         int pageW = h.page.getWidth();
         int bandH = Math.min(h.page.getHeight(), h.wrapper.getTop() + h.wrapper.getHeight() + Math.round(16f * density));
         if (pageW <= 0 || bandH <= 0) return;
+        int nw = Math.max(1, Math.round(pageW * scale));
+        int nh = Math.max(1, Math.round(bandH * scale));
         boolean recorded = false;
-        if (live || h.searchBackdrop.getWidth() != pageW || h.searchBackdrop.getHeight() != bandH
+        if (live || h.searchBackdrop.getWidth() != nw || h.searchBackdrop.getHeight() != nh
                 || !h.searchBackdrop.hasDisplayList()) {
-            h.searchBackdrop.setPosition(0, 0, pageW, bandH);
-            android.graphics.RecordingCanvas rc = h.searchBackdrop.beginRecording(pageW, bandH);
+            h.searchBackdrop.setPosition(0, 0, nw, nh);
+            android.graphics.RecordingCanvas rc = h.searchBackdrop.beginRecording(nw, nh);
             try {
+                rc.scale(nw / (float) pageW, nh / (float) bandH);
                 rc.drawColor(h.base != 0 ? h.base : (h.snapshots != null ? Color.TRANSPARENT : Color.BLACK));
                 h.drawBackdrop(rc);
             } finally {
@@ -596,7 +602,7 @@ final class HeaderBlurController {
         boolean moved = px != h.lastSearchOffX || py != h.lastSearchOffY;
         h.lastSearchOffX = px;
         h.lastSearchOffY = py;
-        h.searchPill.setBackdropNode(h.searchBackdrop, true, px, py);
+        h.searchPill.setBackdropNode(h.searchBackdrop, true, px, py, scale);
         if (recorded || moved) pill.invalidate();
     }
 
@@ -1014,21 +1020,40 @@ final class HeaderBlurController {
      * have in Instagram.
      */
     private int trayColor(Header h, boolean dark) {
-        if (storiesTrayId == 0 || h.header == h.wrapper) return 0;
-        View tray = h.wrapper.findViewById(storiesTrayId);
+        return trayColor(h.header, h.wrapper, h.page, dark);
+    }
+
+    int trayColor(View header, View wrapper, View page, boolean dark) {
+        if (storiesTrayId == 0 || header == wrapper) return 0;
+        View tray = wrapper.findViewById(storiesTrayId);
         if (tray == null || !tray.isShown() || tray.getHeight() == 0 || tray.getAlpha() == 0f) return 0;
+        // Instagram leaves the tray laid out and shown after its story children are gone.
+        if (tray instanceof ViewGroup && !hasVisibleChild(tray)) return 0;
         tray.getLocationInWindow(location);
         int trayBottom = location[1] + tray.getHeight();
-        h.header.getLocationInWindow(location);
-        if (trayBottom <= location[1] + h.header.getHeight() + Math.round(density)) return 0;
-        for (View v = tray; v != h.wrapper && v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+        header.getLocationInWindow(location);
+        if (trayBottom <= location[1] + header.getHeight() + Math.round(density)) return 0;
+        for (View v = tray; v != wrapper && v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
             if (v.getBackground() instanceof ColorDrawable) {
                 int color = ((ColorDrawable) v.getBackground()).getColor();
                 if (Color.alpha(color) == 0xFF) return color;
             }
         }
-        int behind = colorBehind(h.page, dark);
+        int behind = colorBehind(page, dark);
         return behind != 0 ? behind : dark ? Color.BLACK : Color.WHITE;
+    }
+
+    /** Whether a stories tray still has at least one visible story child to draw. */
+    static boolean hasVisibleChild(View tray) {
+        if (!(tray instanceof ViewGroup)) return false;
+        ViewGroup group = (ViewGroup) tray;
+        for (int i = 0, n = group.getChildCount(); i < n; i++) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() == View.VISIBLE && child.getHeight() > 0 && child.getAlpha() > 0f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

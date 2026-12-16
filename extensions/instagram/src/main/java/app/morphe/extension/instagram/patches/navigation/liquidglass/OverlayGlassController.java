@@ -47,12 +47,13 @@ import java.util.WeakHashMap;
  * margins or touch listeners, and restores original drawables if a toggle is turned off.
  */
 final class OverlayGlassController {
-    private static final long SCAN_INTERVAL_MS = 280L;
-    private static final long EAGER_SCAN_MS = 800L;
+    private static final long SCAN_INTERVAL_MS = 320L;
+    private static final long MIN_EAGER_SCAN_MS = 120L;
     private static final long STORY_VIDEO_REFRESH_MS = 33L;
     private static final long DM_BLUR_REFRESH_MS = 33L;
     private static final float STORY_BLUR_DP = 14f;
     private static final float DM_BLUR_DP = 12f;
+    private static final float BACKDROP_BLUR_SCALE = 0.5f;
     private static final WeakHashMap<Activity, Boolean> watched = new WeakHashMap<>();
     private static final WeakHashMap<Activity, Watcher> watchers = new WeakHashMap<>();
 
@@ -72,13 +73,13 @@ final class OverlayGlassController {
         decor.getViewTreeObserver().addOnPreDrawListener(watcher);
         decor.getViewTreeObserver().addOnGlobalLayoutListener(watcher::markEager);
         decor.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
-            if (hasFocus) watcher.markEager();
+            if (hasFocus) watcher.markImmediateScan();
         });
     }
 
     static void rescanSoon(Activity activity) {
         Watcher w = watchers.get(activity);
-        if (w != null) w.markEager();
+        if (w != null) w.markImmediateScan();
     }
 
     static final class Ids {
@@ -92,7 +93,7 @@ final class OverlayGlassController {
         final int searchRoundedBg, searchFieldContainer;
         // DM thread composer & live chat content
         final int composerTextArea, composerContainer, composerBottomContainer, composerDivider,
-                threadFragmentContainer, threadBgContainer, threadListContainer, directShareButton;
+                threadFragmentContainer, threadBgContainer, threadListContainer, composeThreadList, directShareButton;
         // Story viewer & Reels ambient
         final int reelViewerRoot, reelViewerMediaContainer, storyComposer, storyComposerContainer,
                 rootClipsLayout, videoContainer, clipsVideoContainer, toolbarBackground, selfToolbarContainer, reelToolbarContainer,
@@ -152,6 +153,7 @@ final class OverlayGlassController {
             threadFragmentContainer = id(res, pkg, "thread_fragment_container");
             threadBgContainer = id(res, pkg, "thread_background_view_container");
             threadListContainer = id(res, pkg, "thread_list_container");
+            composeThreadList = id(res, pkg, "direct_thread_lazy_column_host");
             directShareButton = id(res, pkg, "direct_share_button");
 
             reelViewerRoot = id(res, pkg, "reel_viewer_root");
@@ -198,14 +200,14 @@ final class OverlayGlassController {
     }
 
     private static final class Watcher implements ViewTreeObserver.OnPreDrawListener {
-        private final Activity activity;
-        private final View decor;
+        private final WeakReference<Activity> activityRef;
+        private final WeakReference<View> decorRef;
         private final float density;
         private final Ids ids;
         private final int[] loc = new int[2];
 
         private long lastScanAt;
-        private long eagerUntil;
+        private boolean scanPending = true;
         private boolean wasAnyEnabled;
         private final WeakHashMap<View, Drawable> clearedBgs = new WeakHashMap<>();
 
@@ -218,8 +220,11 @@ final class OverlayGlassController {
         private float lastStoryOffX = Float.NaN, lastStoryOffY = Float.NaN;
         private int lastStoryW, lastStoryStripH;
         private long lastStoryDrawAt;
+        private boolean storyHasSurface, storyHasTexture;
 
         private WeakReference<View> activeThreadContainer;
+        private WeakReference<View> activeDmHeader;
+        private WeakReference<View> activeComposeList;
         private WeakReference<View> activeDmComposer;
         private FrostedPillDrawable dmComposerDrawable;
         private RenderNode dmBackdropNode;
@@ -227,24 +232,40 @@ final class OverlayGlassController {
         private float lastDmOffX = Float.NaN, lastDmOffY = Float.NaN;
         private int lastDmW, lastDmStripH;
         private long lastDmDrawAt;
+        private View lastDmSource;
+        private boolean dmSourceHasSurface, dmSourceHasTexture;
+        private float dmTopShift;
+        private long dmTopShiftAt, dmTopCheckedAt;
+        private boolean dmAtTop;
+        private static final long DM_TOP_CHECK_MS = 120L;
+        private static final float DM_MIRROR_DP = 160f;
+        private static final float DM_HEADER_CLEARANCE_DP = 4f;
 
         private WeakReference<View> activeClipsRoot;
         private WeakReference<View> activeClipsMedia;
 
         Watcher(Activity activity, View decor) {
-            this.activity = activity;
-            this.decor = decor;
+            this.activityRef = new WeakReference<>(activity);
+            this.decorRef = new WeakReference<>(decor);
             this.density = activity.getResources().getDisplayMetrics().density;
             this.ids = new Ids(activity);
-            markEager();
+            markImmediateScan();
         }
 
         void markEager() {
-            eagerUntil = SystemClock.uptimeMillis() + EAGER_SCAN_MS;
+            scanPending = true;
+        }
+
+        void markImmediateScan() {
+            scanPending = true;
+            lastScanAt = 0L;
         }
 
         @Override
         public boolean onPreDraw() {
+            Activity activity = activityRef.get();
+            View decor = decorRef.get();
+            if (activity == null || decor == null || activity.isDestroyed()) return true;
             try {
                 boolean extraHeaders = LiquidGlassNavBar.glassExtraHeaders();
                 boolean searchPills = LiquidGlassNavBar.glassExploreSearch();
@@ -265,7 +286,10 @@ final class OverlayGlassController {
 
                 boolean dark = isNightMode();
                 long now = SystemClock.uptimeMillis();
-                if (now <= eagerUntil || now - lastScanAt >= SCAN_INTERVAL_MS || needsImmediateStoryRescan(storyBar, ambientLight)) {
+                if ((scanPending && now - lastScanAt >= MIN_EAGER_SCAN_MS)
+                        || now - lastScanAt >= SCAN_INTERVAL_MS
+                        || needsImmediateStoryRescan(storyBar, ambientLight)) {
+                    scanPending = false;
                     lastScanAt = now;
                     scanTree(decor, extraHeaders, searchPills, dmThread, storyBar, feedPills, ambientLight, dark, 0);
                 }
@@ -274,12 +298,18 @@ final class OverlayGlassController {
                 }
                 if (dmThread) {
                     updateDmBackdrop();
+                    updateComposeTopClearance();
+                } else {
+                    clearComposeShift();
                 }
                 if (ambientLight) {
                     updateAmbientGlows(storyBar);
                 }
             } catch (Throwable t) {
-                decor.getViewTreeObserver().removeOnPreDrawListener(this);
+                View d = decorRef.get();
+                if (d != null && d.getViewTreeObserver().isAlive()) {
+                    d.getViewTreeObserver().removeOnPreDrawListener(this);
+                }
                 Log.e(LiquidGlassNavBar.TAG, "Overlay glass failed", t);
             }
             return true;
@@ -346,9 +376,19 @@ final class OverlayGlassController {
             }
             if (viewId == ids.directThreadHeader && viewId != 0) {
                 if (dmThread) {
+                    activeDmHeader = new WeakReference<>(v);
                     styleHeaderBar(v, viewId, dark, true);
                 } else {
+                    activeDmHeader = null;
                     restoreGroup(v);
+                }
+            }
+            if (viewId == ids.composeThreadList && viewId != 0) {
+                if (dmThread) {
+                    activeComposeList = new WeakReference<>(v);
+                } else {
+                    if (v.getTranslationY() != 0f) v.setTranslationY(0f);
+                    activeComposeList = null;
                 }
             }
             if (viewId == ids.composerDivider && viewId != 0) {
@@ -376,10 +416,13 @@ final class OverlayGlassController {
             }
             if (viewId == ids.directShareButton && viewId != 0) {
                 int bw = v.getWidth(), bh = v.getHeight();
-                if (dmThread && bw > 0 && bw <= Math.round(56 * density) && Math.abs(bw - bh) <= Math.round(16 * density)) {
+                if (dmThread
+                        && isDirectThreadShareDisc(v, ids.threadFragmentContainer, ids.rootClipsLayout)
+                        && bw > 0 && bw <= Math.round(56 * density)
+                        && Math.abs(bw - bh) <= Math.round(16 * density)) {
                     FrostedPillDrawable circle = applyPill(v, dark, true, true, -1f);
                     if (circle != null) circle.setDiameterPx(Math.min(36 * density, Math.min(bw, bh) - 2 * density));
-                } else if (!dmThread) {
+                } else {
                     restorePill(v);
                 }
             }
@@ -429,9 +472,9 @@ final class OverlayGlassController {
                 }
                 return;
             }
-            if ((viewId == ids.slideoutIndicator && viewId != 0
-                    && v.getClass().getName().endsWith("SlideInAndOutIconView"))
-                    || v.getClass().getName().endsWith("SlideInAndOutIconView")) {
+            if ((viewId == ids.slideoutIndicator && viewId != 0)
+                    || (v.getHeight() <= Math.round(48 * density)
+                    && v.getClass().getName().endsWith("SlideInAndOutIconView"))) {
                 if (feedPills && v.getHeight() <= Math.round(48 * density)) {
                     applyPill(v, true, true, false, -1f);
                 } else if (!feedPills) {
@@ -553,17 +596,18 @@ final class OverlayGlassController {
         }
 
         private void styleDmComposer(View composer, boolean dark) {
-            // Clear opaque neutral wrapper color on outer container when inner textarea holds the pill.
+            // Clear opaque wrapper color on outer container when inner textarea holds the pill.
             if (composer.getId() == ids.composerContainer && ids.composerTextArea != 0) {
                 View inner = composer.findViewById(ids.composerTextArea);
-                if (inner != null && inner.getVisibility() == View.VISIBLE
-                        && inner.getWidth() > 0 && inner.getBackground() != null) {
-                    clearNeutralSurface(composer);
+                if (inner != null && inner.getVisibility() == View.VISIBLE && inner.getWidth() > 0) {
+                    clearSurface(composer);
                     return;
                 }
             }
             boolean surfaceDark = detectSurfaceDark(composer, dark);
-            FrostedPillDrawable pill = applyPillIfNeutral(composer, surfaceDark, false, -1f);
+            // Use smoky dark glass contrast in dark mode / themed chats so white input text
+            // remains readable even over white or bright media scrolling behind the composer.
+            FrostedPillDrawable pill = applyPill(composer, surfaceDark, surfaceDark, false, -1f);
             if (pill != null) {
                 activeDmComposer = new WeakReference<>(composer);
                 dmComposerDrawable = pill;
@@ -597,6 +641,8 @@ final class OverlayGlassController {
             if (id != 0 && id == ids.reelViewerMediaContainer) {
                 View prevMedia = activeStoryMedia != null ? activeStoryMedia.get() : null;
                 activeStoryMedia = new WeakReference<>(v);
+                storyHasSurface = hasSurfaceView(v, 0);
+                storyHasTexture = !storyHasSurface && hasTextureView(v, 0);
                 if (ambientLight) {
                     boolean changed = prevMedia != v;
                     attachAmbientForeground(v, 0.88f);
@@ -745,9 +791,13 @@ final class OverlayGlassController {
             View media = activeStoryMedia != null ? activeStoryMedia.get() : null;
             if (media == null || !media.isAttachedToWindow() || !isOnScreen(media)) {
                 media = ids.reelViewerMediaContainer != 0 ? root.findViewById(ids.reelViewerMediaContainer) : null;
+                if (media != null) {
+                    storyHasSurface = hasSurfaceView(media, 0);
+                    storyHasTexture = !storyHasSurface && hasTextureView(media, 0);
+                }
             }
             if (media == null || media.getVisibility() != View.VISIBLE
-                    || media.getWidth() <= 0 || media.getHeight() <= 0 || hasSurfaceView(media, 0)) {
+                    || media.getWidth() <= 0 || media.getHeight() <= 0 || storyHasSurface) {
                 drawable.setBackdropNode(null, false, 0f, 0f);
                 return;
             }
@@ -760,7 +810,7 @@ final class OverlayGlassController {
             media.getLocationInWindow(loc);
             int mediaLeft = loc[0], mediaTop = loc[1];
 
-            int blurPx = Math.max(1, Math.round(STORY_BLUR_DP * density));
+            int blurPx = Math.max(1, Math.round(STORY_BLUR_DP * density * BACKDROP_BLUR_SCALE));
             if (storyBackdropNode == null) {
                 storyBackdropNode = new RenderNode("StoryGlassBackdrop");
             }
@@ -768,23 +818,27 @@ final class OverlayGlassController {
                 storyBlurEffect = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP);
                 storyBackdropNode.setRenderEffect(storyBlurEffect);
             }
-            // Record just the horizontal strip behind the bottom bar for fast GPU blur.
-            int stripTop = Math.max(0, (pillTop - mediaTop) - blurPx * 2);
-            int stripBottom = Math.min(h, (pillTop - mediaTop) + pillH + blurPx * 2);
+            int blurPadPx = Math.round(STORY_BLUR_DP * density * 2f);
+            // Record just the horizontal strip behind the bottom bar at 0.5x scale for fast GPU blur.
+            int stripTop = Math.max(0, (pillTop - mediaTop) - blurPadPx);
+            int stripBottom = Math.min(h, (pillTop - mediaTop) + pillH + blurPadPx);
             int stripH = stripBottom - stripTop;
             if (stripH <= 0) return;
 
+            int nw = Math.max(1, Math.round(w * BACKDROP_BLUR_SCALE));
+            int nh = Math.max(1, Math.round(stripH * BACKDROP_BLUR_SCALE));
             float offX = pillLeft - mediaLeft;
             float offY = (pillTop - mediaTop) - stripTop;
             boolean geometryChanged = offX != lastStoryOffX || offY != lastStoryOffY
-                    || w != lastStoryW || stripH != lastStoryStripH
+                    || nw != lastStoryW || nh != lastStoryStripH
                     || !storyBackdropNode.hasDisplayList();
             long now = SystemClock.uptimeMillis();
-            boolean mediaActive = media.isDirty() || (hasTextureView(media, 0) && now - lastStoryDrawAt >= STORY_VIDEO_REFRESH_MS);
+            boolean mediaActive = media.isDirty() || (storyHasTexture && now - lastStoryDrawAt >= STORY_VIDEO_REFRESH_MS);
             if (geometryChanged || mediaActive) {
-                storyBackdropNode.setPosition(0, 0, w, stripH);
-                RecordingCanvas rc = storyBackdropNode.beginRecording(w, stripH);
+                storyBackdropNode.setPosition(0, 0, nw, nh);
+                RecordingCanvas rc = storyBackdropNode.beginRecording(nw, nh);
                 try {
+                    rc.scale(nw / (float) w, nh / (float) stripH);
                     rc.translate(0f, -stripTop);
                     media.draw(rc);
                 } finally {
@@ -794,9 +848,9 @@ final class OverlayGlassController {
             }
             lastStoryOffX = offX;
             lastStoryOffY = offY;
-            lastStoryW = w;
-            lastStoryStripH = stripH;
-            drawable.setBackdropNode(storyBackdropNode, true, offX, offY);
+            lastStoryW = nw;
+            lastStoryStripH = nh;
+            drawable.setBackdropNode(storyBackdropNode, true, offX, offY, BACKDROP_BLUR_SCALE);
             if (geometryChanged || mediaActive) pill.invalidate();
         }
 
@@ -817,12 +871,18 @@ final class OverlayGlassController {
             }
             View bgView = ids.threadBgContainer != 0 ? threadRoot.findViewById(ids.threadBgContainer) : null;
             View listView = ids.threadListContainer != 0 ? threadRoot.findViewById(ids.threadListContainer) : null;
-            View source = listView != null && listView.getVisibility() == View.VISIBLE ? listView : bgView;
-            if (source == null || source.getWidth() <= 0 || source.getHeight() <= 0
-                    || hasSurfaceView(threadRoot, 0)) {
+            View composeView = resolveTrackedView(activeComposeList, threadRoot, ids.composeThreadList);
+            View source = resolveDmMessageSource(listView, composeView, bgView);
+            if (source != lastDmSource) {
+                lastDmSource = source;
+                dmSourceHasSurface = source != null && hasSurfaceView(threadRoot, 0);
+                dmSourceHasTexture = source != null && !dmSourceHasSurface && hasTextureView(source, 0);
+            }
+            if (source == null || source.getWidth() <= 0 || source.getHeight() <= 0 || dmSourceHasSurface) {
                 drawable.setBackdropNode(null, false, 0f, 0f);
                 return;
             }
+            boolean isComposeSource = source == composeView;
 
             composer.getLocationInWindow(loc);
             int compLeft = loc[0], compTop = loc[1];
@@ -832,7 +892,7 @@ final class OverlayGlassController {
             int w = threadRoot.getWidth();
             int h = threadRoot.getHeight();
             int compH = composer.getHeight();
-            int blurPx = Math.max(1, Math.round(DM_BLUR_DP * density));
+            int blurPx = Math.max(1, Math.round(DM_BLUR_DP * density * BACKDROP_BLUR_SCALE));
             if (dmBackdropNode == null) {
                 dmBackdropNode = new RenderNode("DmComposerGlassBackdrop");
             }
@@ -840,24 +900,28 @@ final class OverlayGlassController {
                 dmBlurEffect = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP);
                 dmBackdropNode.setRenderEffect(dmBlurEffect);
             }
-            int stripTop = Math.max(0, (compTop - rootTop) - blurPx * 2);
-            int stripBottom = Math.min(h, (compTop - rootTop) + compH + blurPx * 2);
+            int blurPadPx = Math.round(DM_BLUR_DP * density * 2f);
+            int stripTop = Math.max(0, (compTop - rootTop) - blurPadPx);
+            int stripBottom = Math.min(h, (compTop - rootTop) + compH + blurPadPx);
             int stripH = stripBottom - stripTop;
             if (stripH <= 0) return;
 
+            int nw = Math.max(1, Math.round(w * BACKDROP_BLUR_SCALE));
+            int nh = Math.max(1, Math.round(stripH * BACKDROP_BLUR_SCALE));
             float offX = compLeft - rootLeft;
             float offY = (compTop - rootTop) - stripTop;
             boolean geometryChanged = offX != lastDmOffX || offY != lastDmOffY
-                    || w != lastDmW || stripH != lastDmStripH
+                    || nw != lastDmW || nh != lastDmStripH
                     || !dmBackdropNode.hasDisplayList();
             long now = SystemClock.uptimeMillis();
             boolean contentDirty = source.isDirty()
                     || (bgView != null && bgView.isDirty())
-                    || (hasTextureView(source, 0) && now - lastDmDrawAt >= DM_BLUR_REFRESH_MS);
+                    || (dmSourceHasTexture && now - lastDmDrawAt >= DM_BLUR_REFRESH_MS);
             if (geometryChanged || contentDirty) {
-                dmBackdropNode.setPosition(0, 0, w, stripH);
-                RecordingCanvas rc = dmBackdropNode.beginRecording(w, stripH);
+                dmBackdropNode.setPosition(0, 0, nw, nh);
+                RecordingCanvas rc = dmBackdropNode.beginRecording(nw, nh);
                 try {
+                    rc.scale(nw / (float) w, nh / (float) stripH);
                     if (bgView != null && bgView.getVisibility() == View.VISIBLE && bgView.getWidth() > 0) {
                         bgView.getLocationInWindow(loc);
                         rc.save();
@@ -865,12 +929,19 @@ final class OverlayGlassController {
                         bgView.draw(rc);
                         rc.restore();
                     }
-                    if (listView != null && listView.getVisibility() == View.VISIBLE && listView.getWidth() > 0) {
-                        listView.getLocationInWindow(loc);
+                    View drawnList = isComposeSource ? composeView
+                            : (listView != null && listView.getVisibility() == View.VISIBLE && listView.getWidth() > 0 ? listView : null);
+                    if (drawnList != null) {
+                        drawnList.getLocationInWindow(loc);
+                        int drawX = loc[0] - rootLeft;
+                        int drawY = (loc[1] - rootTop) - stripTop;
                         rc.save();
-                        rc.translate(loc[0] - rootLeft, (loc[1] - rootTop) - stripTop);
-                        listView.draw(rc);
+                        rc.translate(drawX, drawY);
+                        drawnList.draw(rc);
                         rc.restore();
+                        if (isComposeSource && drawY + drawnList.getHeight() < stripH) {
+                            drawMirroredBottomTail(rc, drawnList, drawX, drawY);
+                        }
                     }
                 } finally {
                     dmBackdropNode.endRecording();
@@ -879,10 +950,74 @@ final class OverlayGlassController {
             }
             lastDmOffX = offX;
             lastDmOffY = offY;
-            lastDmW = w;
-            lastDmStripH = stripH;
-            drawable.setBackdropNode(dmBackdropNode, true, offX, offY);
+            lastDmW = nw;
+            lastDmStripH = nh;
+            drawable.setBackdropNode(dmBackdropNode, true, offX, offY, BACKDROP_BLUR_SCALE);
             if (geometryChanged || contentDirty) composer.invalidate();
+        }
+
+        private View resolveTrackedView(WeakReference<View> ref, View root, int fallbackId) {
+            View v = ref != null ? ref.get() : null;
+            if (v != null && v.isAttachedToWindow()) return v;
+            return fallbackId != 0 ? root.findViewById(fallbackId) : null;
+        }
+
+        /**
+         * Instagram's Compose DM list stops partway above the composer; mirror its bottom strip
+         * downwards inside the blurred backdrop so the pill sits over matching frost instead of a solid band.
+         */
+        @SuppressLint("NewApi")
+        private void drawMirroredBottomTail(RecordingCanvas rc, View list, int drawX, int drawY) {
+            int lh = list.getHeight();
+            int lw = list.getWidth();
+            if (lh <= 0 || lw <= 0) return;
+            int reach = Math.min(lh, Math.round(DM_MIRROR_DP * density));
+            int save = rc.save();
+            rc.translate(drawX, drawY + lh);
+            rc.scale(1f, -1f);
+            rc.translate(0f, -lh);
+            rc.clipRect(0, lh - reach, lw, lh);
+            list.draw(rc);
+            rc.restoreToCount(save);
+        }
+
+        private void updateComposeTopClearance() {
+            View compose = activeComposeList != null ? activeComposeList.get() : null;
+            View header = activeDmHeader != null ? activeDmHeader.get() : null;
+            if (compose == null || header == null || !compose.isAttachedToWindow()
+                    || !header.isAttachedToWindow() || !compose.isShown() || !header.isShown()) {
+                clearComposeShift();
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            if (now - dmTopCheckedAt >= DM_TOP_CHECK_MS) {
+                dmTopCheckedAt = now;
+                dmAtTop = isComposeListAtTop(compose);
+            }
+            compose.getLocationInWindow(loc);
+            float listTop = loc[1] - compose.getTranslationY();
+            header.getLocationInWindow(loc);
+            float headerBottom = loc[1] + header.getHeight();
+            float target = computeComposeTopTarget(dmAtTop, headerBottom, listTop, DM_HEADER_CLEARANCE_DP * density);
+            float dt = dmTopShiftAt == 0L ? 16.667f : Math.max(0f, Math.min(50f, now - dmTopShiftAt));
+            dmTopShiftAt = now;
+            float shift = dmTopShift + (target - dmTopShift) * (1f - (float) Math.pow(0.78, dt / 16.667f));
+            if (Math.abs(target - shift) < 0.5f) shift = target;
+            if (shift == dmTopShift && compose.getTranslationY() == Math.round(shift)) return;
+            dmTopShift = shift;
+            compose.setTranslationY(Math.round(shift));
+            if (shift != target) compose.postInvalidateOnAnimation();
+        }
+
+        private void clearComposeShift() {
+            View compose = activeComposeList != null ? activeComposeList.get() : null;
+            if (compose != null && compose.getTranslationY() != 0f) {
+                compose.setTranslationY(0f);
+            }
+            dmTopShift = 0f;
+            dmTopShiftAt = 0L;
+            dmTopCheckedAt = 0L;
+            dmAtTop = false;
         }
 
         private void updateAmbientGlows(boolean storyBar) {
@@ -942,6 +1077,13 @@ final class OverlayGlassController {
             Drawable bg = v.getBackground();
             if (bg == null || bg instanceof FrostedPillDrawable) return;
             if (!ShareSheetGlass.isNeutralBackground(bg)) return;
+            if (!clearedBgs.containsKey(v)) clearedBgs.put(v, bg);
+            FrostedPillDrawable.setBackgroundKeepingPadding(v, null);
+        }
+
+        private void clearSurface(View v) {
+            Drawable bg = v.getBackground();
+            if (bg == null || bg instanceof FrostedPillDrawable) return;
             if (!clearedBgs.containsKey(v)) clearedBgs.put(v, bg);
             FrostedPillDrawable.setBackgroundKeepingPadding(v, null);
         }
@@ -1016,14 +1158,22 @@ final class OverlayGlassController {
             activeStoryPill = null;
             activeStoryMedia = null;
             storyPillDrawable = null;
+            storyHasSurface = false;
+            storyHasTexture = false;
         }
 
         private void restoreTree(View root) {
             restoreGroup(root);
             clearStoryRefs();
+            clearComposeShift();
             activeThreadContainer = null;
+            activeDmHeader = null;
+            activeComposeList = null;
             activeDmComposer = null;
             dmComposerDrawable = null;
+            lastDmSource = null;
+            dmSourceHasSurface = false;
+            dmSourceHasTexture = false;
             activeClipsRoot = null;
             activeClipsMedia = null;
         }
@@ -1031,7 +1181,8 @@ final class OverlayGlassController {
         private boolean isCenteredOnScreen(View v) {
             if (v.getParent() == null) return false;
             v.getLocationInWindow(loc);
-            int w = decor.getWidth();
+            View decor = decorRef.get();
+            int w = decor != null ? decor.getWidth() : 0;
             if (w <= 0) return true;
             int cx = loc[0] + v.getWidth() / 2;
             return cx >= 0 && cx <= w;
@@ -1040,11 +1191,14 @@ final class OverlayGlassController {
         private boolean isOnScreen(View v) {
             if (v.getParent() == null) return false;
             v.getLocationInWindow(loc);
-            int w = decor.getWidth();
+            View decor = decorRef.get();
+            int w = decor != null ? decor.getWidth() : 0;
             return w <= 0 || (loc[0] + v.getWidth() > 0 && loc[0] < w);
         }
 
         private boolean isNightMode() {
+            Activity activity = activityRef.get();
+            if (activity == null) return false;
             int mode = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             return mode == Configuration.UI_MODE_NIGHT_YES;
         }
@@ -1078,5 +1232,41 @@ final class OverlayGlassController {
             }
             return false;
         }
+    }
+
+    static View resolveDmMessageSource(View legacyList, View composeList, View bgView) {
+        if (composeList != null && composeList.getVisibility() == View.VISIBLE
+                && composeList.getWidth() > 0 && composeList.getHeight() > 0) {
+            return composeList;
+        }
+        if (legacyList != null && legacyList.getVisibility() == View.VISIBLE) {
+            return legacyList;
+        }
+        return bgView;
+    }
+
+    static boolean isComposeListAtTop(View composeList) {
+        if (composeList == null) return false;
+        View content = composeList instanceof ViewGroup && ((ViewGroup) composeList).getChildCount() > 0
+                ? ((ViewGroup) composeList).getChildAt(0)
+                : composeList;
+        return !content.canScrollVertically(-1) && content.canScrollVertically(1);
+    }
+
+    static float computeComposeTopTarget(boolean atTop, float headerBottomY, float listTopY, float clearancePx) {
+        if (!atTop) return 0f;
+        return Math.max(0f, headerBottomY + clearancePx - listTopY);
+    }
+
+    static boolean isDirectThreadShareDisc(View button, int threadContainerId, int clipsRootId) {
+        if (button == null || threadContainerId == 0) return false;
+        for (ViewParent p = button.getParent(); p instanceof View; p = p.getParent()) {
+            int id = ((View) p).getId();
+            if (id != 0) {
+                if (clipsRootId != 0 && id == clipsRootId) return false;
+                if (id == threadContainerId) return true;
+            }
+        }
+        return false;
     }
 }

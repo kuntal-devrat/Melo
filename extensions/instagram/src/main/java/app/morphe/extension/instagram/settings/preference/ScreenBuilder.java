@@ -1159,6 +1159,12 @@ public class ScreenBuilder {
                             Settings.MATERIAL_YOU_THEME
                     )
             );
+            addPreference(
+                    helper.availableWhen(
+                            new SeedColorPreference(context, str("piko_material_you_seed_title")),
+                            MaterialYouTheme::isMaterialYouEnabled
+                    )
+            );
         }
         if (SettingsStatus.fontSection()) {
             addPreference(
@@ -1343,6 +1349,13 @@ public class ScreenBuilder {
                     str("piko_reel_seek_bar_photos"),
                     str("piko_reel_seek_bar_photos_desc"),
                     Settings.REEL_SEEK_BAR_PHOTOS
+            ));
+        }
+        if (SettingsStatus.reelNoLongPressMenu) {
+            addPreference(helper.switchPreference(
+                    str("piko_reel_no_long_press_menu"),
+                    str("piko_reel_no_long_press_menu_desc"),
+                    Settings.REEL_NO_LONG_PRESS_MENU
             ));
         }
     }
@@ -1787,7 +1800,7 @@ public class ScreenBuilder {
             addHomeCategory(Constants.PIKO_FRAGMENT_POSTS);
         }
 
-        if (SettingsStatus.resumeReelsAfterScrolling || SettingsStatus.hideReelsCommentBar || SettingsStatus.reelSeekBar || SettingsStatus.findReelOrigin) {
+        if (SettingsStatus.resumeReelsAfterScrolling || SettingsStatus.hideReelsCommentBar || SettingsStatus.reelSeekBar || SettingsStatus.findReelOrigin || SettingsStatus.reelNoLongPressMenu) {
             addHomeCategory(Constants.PIKO_FRAGMENT_REELS);
         }
 
