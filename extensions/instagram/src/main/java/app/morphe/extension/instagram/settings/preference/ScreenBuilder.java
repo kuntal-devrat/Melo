@@ -1275,9 +1275,19 @@ public class ScreenBuilder {
         if (SettingsStatus.instantsGallery) {
             addPreference(
                     helper.switchPreference(
-                            str("piko_instants_allow_long_videos"),
-                            str("piko_instants_allow_long_videos_desc"),
-                            Settings.INSTANTS_ALLOW_LONG_VIDEOS
+                            str("piko_instants_gallery_upload"),
+                            str("piko_instants_gallery_upload_desc"),
+                            Settings.INSTANTS_GALLERY_UPLOAD
+                    )
+            );
+            addPreference(
+                    helper.availableWhen(
+                            helper.switchPreference(
+                                    str("piko_instants_allow_long_videos"),
+                                    str("piko_instants_allow_long_videos_desc"),
+                                    Settings.INSTANTS_ALLOW_LONG_VIDEOS
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_GALLERY_UPLOAD)
                     )
             );
         }

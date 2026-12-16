@@ -108,6 +108,16 @@ public final class InstantsGalleryHelper {
 
     private InstantsGalleryHelper() {}
 
+    /** Whether the in-settings "Upload instants from gallery" toggle is on. */
+    private static boolean galleryUploadEnabled() {
+        try {
+            return app.morphe.extension.crimera.sharedPreference.SharedPref.getBooleanPref(
+                    app.morphe.extension.instagram.settings.Settings.INSTANTS_GALLERY_UPLOAD);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** BaseFragmentActivity.onCreate — the host of every screen. */
     public static void setActivity(Activity activity) {
         activityRef = new WeakReference<>(activity);
@@ -151,6 +161,12 @@ public final class InstantsGalleryHelper {
 
     /** The camera's view model is being created: the camera screen is opening. */
     public static void onCameraOpened() {
+        if (!galleryUploadEnabled()) {
+            // Feature off in settings: drop anything left from an earlier
+            // session and leave the camera completely untouched.
+            onCameraClosed();
+            return;
+        }
         sCameraSession++;
         sPickId++;
         cameraOpen = true;
@@ -920,6 +936,7 @@ public final class InstantsGalleryHelper {
     /** Called from the injected header button when it is pressed. */
     public static void onHeaderButtonClicked() {
         log("header button clicked");
+        if (!galleryUploadEnabled()) return;
         if (sVideoProcessing) {
             log("picker not opened: video conversion in progress");
             return;
@@ -1275,7 +1292,7 @@ public final class InstantsGalleryHelper {
      */
     public static synchronized File substituteVideo(File recording, int reportedA, int reportedB) {
         sVideoSizeApplied = false;
-        if (sVideoProcessing) return recording;
+        if (!galleryUploadEnabled() || sVideoProcessing) return recording;
         File replacement = sPendingVideoFile;
         if (replacement == null || !replacement.exists()) return recording;
 
@@ -1399,7 +1416,7 @@ public final class InstantsGalleryHelper {
      * recycles the bitmaps it owns.
      */
     public static synchronized Bitmap substituteCaptured(Bitmap original) {
-        if (sVideoProcessing) return original;
+        if (!galleryUploadEnabled() || sVideoProcessing) return original;
         Bitmap source = sPendingBitmap;
         if (source == null || source.isRecycled()) return original;
         Bitmap result = cropToFraming(source);
