@@ -37,11 +37,9 @@ public final class InstantsGalleryPicker extends Fragment {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        // Recreated after a configuration change: do not reopen the picker.
-        if (state != null) {
-            detach();
-            return;
-        }
+        // Recreated after a configuration change while a pick is pending: stay
+        // attached so the picker result is still delivered here.
+        if (state != null) return;
         Activity activity = getActivity();
         try {
             startActivityForResult(pickerIntent(), REQUEST_PICK);
