@@ -228,14 +228,16 @@ public final class CarouselPeek {
         }
     }
 
-    static void refreshKnown() {
+    static void refreshKnown(boolean laidOut) {
+        if (known.isEmpty()) return;
         for (View pagerView : new ArrayList<>(known.keySet())) {
             if (pagerView == null || !pagerView.isAttachedToWindow() || !pagerView.isShown()) continue;
+            if (!laidOut && !pagerView.isDirty()) continue;
             try {
                 Pager methods = kind(pagerView);
                 if (methods == null) continue;
                 ViewGroup pager = (ViewGroup) pagerView;
-                if (methods.biasNow.get(pager) != methods.nextOnly) {
+                if (laidOut && methods.biasNow.get(pager) != methods.nextOnly) {
                     methods.bias.invoke(pager, methods.nextOnly);
                 }
                 Before before = pagers.get(pager);
@@ -298,7 +300,7 @@ public final class CarouselPeek {
                     RoundedViewWatcher.leave(activity, this);
                     return false;
                 }
-                refreshKnown();
+                refreshKnown(laidOut);
                 if (!laidOut) return false;
                 long now = SystemClock.uptimeMillis();
                 if (now - lastDecorScanAt < DECOR_SCAN_COOLDOWN_MS) return false;

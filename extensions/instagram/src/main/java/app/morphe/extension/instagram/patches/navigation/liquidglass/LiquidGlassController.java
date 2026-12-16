@@ -533,7 +533,9 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
             ViewGroup parent = (ViewGroup) bar.getParent();
             parent.getLocationInWindow(location);
             float pillTop = glass != null ? glass.getPill().top : 0f;
-            limit = location[1] + bar.getTop() + Math.round(pillTop) - dp(10);
+            // Clamp flush to the pill's top edge without adding extra upward padding;
+            // Instants already carries its own bottom inset inside its wrapper.
+            limit = location[1] + bar.getTop() + Math.round(pillTop);
         }
         if (instants.enforce(limit)) relaidOut = true;
     }

@@ -129,6 +129,17 @@ final class ShareSheetGlass {
             };
         }
 
+        Ids(int share, int comments, int commentField, int mainList) {
+            this.share = share;
+            this.comments = comments;
+            this.commentField = commentField;
+            this.mainList = mainList;
+            host = hostParent = dimmer = panel = recycler = stickySearch = searchRow = bottomControl = 0;
+            reshareRow = reshareRowTop = buttonContainer = recyclerContainer = stickyHeaderList = 0;
+            searchBarRow = searchBarFieldContainer = searchBarRoundedBg = 0;
+            dividers = new int[0];
+        }
+
         private static int id(Resources res, String pkg, String name) {
             int id = res.getIdentifier(name, "id", pkg);
             return id != 0 ? id : res.getIdentifier(name, "id", "com.instagram.android");
@@ -226,19 +237,12 @@ final class ShareSheetGlass {
 
 
         private void frame() {
-            if (!"com.instagram.mainactivity.InstagramMainActivity".equals(activity.getClass().getName())
-                    && !LiquidGlassNavBar.glassModalSheets()) {
-                if (session != null) {
-                    Session s = session;
-                    session = null;
-                    s.end();
-                }
-                return;
-            }
-            boolean share = LiquidGlassNavBar.glassShareMenu();
-            boolean comments = LiquidGlassNavBar.glassComments();
-            boolean otherSheets = LiquidGlassNavBar.glassOtherSheets();
-            ViewGroup h = share || comments || otherSheets ? host() : null;
+            boolean allowGlass = "com.instagram.mainactivity.InstagramMainActivity".equals(activity.getClass().getName())
+                    || LiquidGlassNavBar.glassModalSheets();
+            boolean share = allowGlass && LiquidGlassNavBar.glassShareMenu();
+            boolean comments = allowGlass && LiquidGlassNavBar.glassComments();
+            boolean otherSheets = allowGlass && LiquidGlassNavBar.glassOtherSheets();
+            ViewGroup h = host();
             ViewGroup panel = null;
             View content = null;
             if (h != null && h.getVisibility() == View.VISIBLE) {
@@ -248,15 +252,24 @@ final class ShareSheetGlass {
                 }
             }
             if (session != null) {
-                boolean modeValid = session.comments ? comments : (session.generic ? otherSheets : share);
+                boolean modeValid = session.comments
+                        ? (session.styleGlass == comments)
+                        : (session.generic ? otherSheets : share);
                 boolean upgradeGeneric = session.generic && (
                         (share && ids.share != 0 && content != null && content.findViewById(ids.share) != null)
-                        || (comments && ids.comments != 0 && content != null && content.findViewById(ids.comments) != null)
+                        || isCommentsSheet(content, ids)
                 );
                 if (!session.isFor(panel, content) || !modeValid || upgradeGeneric) {
                     Session s = session;
                     session = null;
                     s.end();
+                    if (upgradeGeneric && content != null) {
+                        // Child fragments attach inside bottom_sheet_container_view without changing
+                        // content.getChildCount(), so reset checks or the upgraded session is skipped.
+                        checked = new WeakReference<>(content);
+                        checkedChildren = childCountOf(content);
+                        checks = 0;
+                    }
                 }
             }
             if (content == null) {
@@ -280,19 +293,20 @@ final class ShareSheetGlass {
                 boolean isComments = false;
                 boolean isGeneric = false;
                 View found = share && ids.share != 0 ? content.findViewById(ids.share) : null;
-                if (found == null && comments && ids.comments != 0) {
-                    found = content.findViewById(ids.comments);
+                if (found == null) {
+                    found = findCommentsMarker(content, ids);
                     isComments = found != null;
                 }
                 if (found == null) {
                     if (!otherSheets || hasUnsafeSheetContent(content, 0)) return;
-                    // Give Share/Comments one frame to inflate if their child container isn't attached yet.
-                    if ((share || comments) && checks < 2) return;
+                    // Give Share/Comments child fragments a few frames to inflate inside BottomSheetFragment.
+                    if (shouldDeferGenericFallback(checks)) return;
                     found = content;
                     isGeneric = true;
                 }
                 checks = MAX_CHECKS;
-                session = new Session(activity, ids, h, panel, content, decor, null, isComments, isGeneric);
+                boolean styleGlass = !isComments || comments;
+                session = new Session(activity, ids, h, panel, content, decor, null, isComments, isGeneric, styleGlass);
             }
             session.frame();
         }
@@ -357,7 +371,7 @@ final class ShareSheetGlass {
                         || maxRadius(surfaceCornerRadii(sheetRoot)) > 2f * density;
                 if (!isSheet) return;
                 if (ids == null) ids = new Ids(hostActivity);
-                session = new Session(hostActivity, ids, null, null, sheetRoot, dialogDecor, hostDecor, false, true);
+                session = new Session(hostActivity, ids, null, null, sheetRoot, dialogDecor, hostDecor, false, true, true);
             } else if (!session.isFor(null, sheetRoot)) {
                 endSession();
                 return;
@@ -488,7 +502,7 @@ final class ShareSheetGlass {
     }
 
     /** One glass sheet on screen: styles it, keeps its glass current and undoes it all at the end. */
-    private static final class Session implements ViewTreeObserver.OnGlobalLayoutListener {
+    static final class Session implements ViewTreeObserver.OnGlobalLayoutListener {
         /** The least time between two restyles after a layout, so typing doesn't walk the tree. */
         private static final long RESTYLE_MS = 300;
         /**
@@ -506,6 +520,7 @@ final class ShareSheetGlass {
         /** The comments sheet, else generic or share sheet. */
         final boolean comments;
         final boolean generic;
+        final boolean styleGlass;
         private final View decor;
         private final View externalBackdropRoot;
         private final float density;
@@ -537,7 +552,7 @@ final class ShareSheetGlass {
         private float lastBandX = Float.NaN, lastBandY = Float.NaN;
 
         Session(Activity activity, Ids ids, ViewGroup host, ViewGroup panel, View content,
-                View decor, View externalBackdropRoot, boolean comments, boolean generic) {
+                View decor, View externalBackdropRoot, boolean comments, boolean generic, boolean styleGlass) {
             this.activity = activity;
             this.ids = ids;
             this.host = host;
@@ -545,6 +560,7 @@ final class ShareSheetGlass {
             this.content = content;
             this.comments = comments;
             this.generic = generic;
+            this.styleGlass = styleGlass;
             this.decor = decor;
             this.externalBackdropRoot = externalBackdropRoot;
             this.density = activity.getResources().getDisplayMetrics().density;
@@ -558,6 +574,12 @@ final class ShareSheetGlass {
         }
 
         void frame() {
+            if (!styleGlass) {
+                // Non-glass themes (AMOLED / Material You / Stock) still need Litho's comment
+                // rows nudged when reopened, without applying any glass styling.
+                if (comments) ensureCommentsMounted();
+                return;
+            }
             if (!styled) {
                 styled = style();
                 if (!styled) return;
@@ -695,6 +717,7 @@ final class ShareSheetGlass {
                 }
             }
             if (v != content && v.getId() != ids.stickySearch && v.getId() != ids.bottomControl
+                    && v.getId() != ids.commentField
                     && clearNeutralCardOrSurface(v, width, generic, content.getHeight(), dark, density)) {
                 save(v);
                 applyGlassCardOrClear(v, width, generic, content.getHeight(), dark, density);
@@ -1077,7 +1100,9 @@ final class ShareSheetGlass {
             lastCommentSizeMismatch = sizeMismatch;
             if (commentNudges >= 3) return;
             boolean unmounted = sl instanceof ViewGroup && hasUnmountedRow((ViewGroup) sl, density);
-            if (!sizeMismatch && !unmounted) return;
+            boolean emptyVisibleList = !unmounted && main != null && main.getHeight() > Math.round(48f * density)
+                    && rowCount == 0;
+            if (!sizeMismatch && !unmounted && !emptyVisibleList) return;
             commentNudgePosted = true;
             lastCommentNudgeAt = now;
             commentNudges++;
@@ -1089,12 +1114,36 @@ final class ShareSheetGlass {
                 View s = ids.stickyHeaderList != 0 ? content.findViewById(ids.stickyHeaderList) : null;
                 if (r != null) r.requestLayout();
                 if (m != null) m.requestLayout();
-                if (s != null) s.requestLayout();
+                if (s != null) {
+                    s.requestLayout();
+                    // Re-nudge after the scheduled layout pass completes so Litho sees settled bounds.
+                    s.post(() -> {
+                        if (!content.isAttachedToWindow() || !s.isAttachedToWindow() || s.getHeight() <= 0) return;
+                        boolean mismatchNow = m != null && r != null && m.getHeight() > 0
+                                && Math.abs(r.getHeight() - m.getHeight()) > 2;
+                        boolean unmountedNow = s instanceof ViewGroup && hasUnmountedRow((ViewGroup) s, density);
+                        if (mismatchNow || unmountedNow) {
+                            nudgeScroll(s);
+                        }
+                    });
+                }
                 if (s instanceof ViewGroup && s.getHeight() > 0 && hasUnmountedRow((ViewGroup) s, density)) {
-                    s.scrollBy(0, 1);
-                    s.scrollBy(0, -1);
+                    nudgeScroll(s);
                 }
             });
+        }
+
+        private static void nudgeScroll(View list) {
+            if (list.canScrollVertically(1)) {
+                list.scrollBy(0, 1);
+                list.scrollBy(0, -1);
+            } else if (list.canScrollVertically(-1)) {
+                list.scrollBy(0, -1);
+                list.scrollBy(0, 1);
+            } else {
+                list.scrollBy(0, 1);
+                list.scrollBy(0, -1);
+            }
         }
 
         @Override
@@ -1129,6 +1178,30 @@ final class ShareSheetGlass {
             saved.clear();
             styled = false;
         }
+    }
+
+    static boolean shouldDeferGenericFallback(int checks) {
+        return checks < 6;
+    }
+
+    static boolean isCommentsSheet(View content, Ids ids) {
+        return findCommentsMarker(content, ids) != null;
+    }
+
+    static View findCommentsMarker(View content, Ids ids) {
+        if (content == null || ids == null) return null;
+        if (ids.comments != 0) {
+            View overswipe = content.findViewById(ids.comments);
+            if (overswipe != null) return overswipe;
+        }
+        if (ids.mainList != 0 && ids.commentField != 0) {
+            View field = content.findViewById(ids.commentField);
+            if (field != null) {
+                View main = content.findViewById(ids.mainList);
+                if (main != null) return main;
+            }
+        }
+        return null;
     }
 
     static boolean shouldResetCommentNudges(

@@ -20,6 +20,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
@@ -85,6 +86,76 @@ public class ShareSheetGlassTest {
         CustomSurfaceDrawable outlineOnly = new CustomSurfaceDrawable(0xFF404E57, Paint.Style.STROKE);
         assertFalse(ShareSheetGlass.isSolid(outlineOnly));
         assertFalse(ShareSheetGlass.isNeutralBackground(outlineOnly));
+    }
+
+    @Test
+    public void commentsSheetMatchesOverswipeOrMainListWithComposerField() {
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+        int overswipeId = 101;
+        int fieldId = 102;
+        int mainListId = 103;
+        ShareSheetGlass.Ids ids = new ShareSheetGlass.Ids(0, overswipeId, fieldId, mainListId);
+
+        FrameLayout contentWithOverswipe = new FrameLayout(activity);
+        View overswipe = new View(activity);
+        overswipe.setId(overswipeId);
+        contentWithOverswipe.addView(overswipe);
+        assertTrue(ShareSheetGlass.isCommentsSheet(contentWithOverswipe, ids));
+
+        FrameLayout contentWithoutOverswipe = new FrameLayout(activity);
+        View mainList = new View(activity);
+        mainList.setId(mainListId);
+        View field = new View(activity);
+        field.setId(fieldId);
+        contentWithoutOverswipe.addView(mainList);
+        assertFalse(ShareSheetGlass.isCommentsSheet(contentWithoutOverswipe, ids));
+        contentWithoutOverswipe.addView(field);
+        assertTrue(ShareSheetGlass.isCommentsSheet(contentWithoutOverswipe, ids));
+
+        assertTrue(ShareSheetGlass.shouldDeferGenericFallback(1));
+        assertTrue(ShareSheetGlass.shouldDeferGenericFallback(5));
+        assertFalse(ShareSheetGlass.shouldDeferGenericFallback(6));
+    }
+
+    @Test
+    public void commentsMountFixRunsWithoutGlassStyling() {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
+        Activity activity = controller.get();
+        View decor = activity.getWindow().getDecorView();
+
+        FrameLayout host = new FrameLayout(activity);
+        FrameLayout panel = new FrameLayout(activity);
+        FrameLayout content = new FrameLayout(activity);
+        View mainList = new View(activity);
+        View recyclerContainer = new View(activity);
+        FrameLayout stickyHeaderList = new FrameLayout(activity);
+        int overswipeId = View.generateViewId();
+        int mainListId = View.generateViewId();
+        content.setId(overswipeId);
+        mainList.setId(mainListId);
+        panel.addView(content, new FrameLayout.LayoutParams(400, 600));
+        host.addView(panel, new FrameLayout.LayoutParams(400, 600));
+        activity.setContentView(host);
+        controller.visible();
+
+        content.addView(mainList, new FrameLayout.LayoutParams(400, 400));
+        content.addView(recyclerContainer, new FrameLayout.LayoutParams(400, 10));
+        content.addView(stickyHeaderList, new FrameLayout.LayoutParams(400, 400));
+        decor.measure(
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, 400, 800);
+
+        ShareSheetGlass.Ids ids = new ShareSheetGlass.Ids(0, overswipeId, 0, mainListId);
+        // styleGlass=false leaves content background untouched while still allowing session frame()
+        // to run comment mount checks without throwing.
+        ShareSheetGlass.Session session = new ShareSheetGlass.Session(
+                activity, ids, host, panel, content, decor, null, true, false, false);
+        assertFalse(session.styleGlass);
+        session.frame();
+        assertTrue(content.getBackground() == null);
+        session.end();
+        controller.destroy();
     }
 
     private static final class CustomSurfaceDrawable extends Drawable {

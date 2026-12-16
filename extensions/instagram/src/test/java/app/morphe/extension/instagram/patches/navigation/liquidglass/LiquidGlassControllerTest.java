@@ -187,4 +187,52 @@ public class LiquidGlassControllerTest {
         bar.removeCallbacks(null);
         controller.destroy();
     }
+
+    @Test
+    public void floatingAboveBarClampsAtPillTopWithoutExtraUpwardGap() {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
+        Activity activity = controller.get();
+        activity.getResources().getDisplayMetrics().density = 2f;
+
+        FrameLayout root = new FrameLayout(activity);
+        FrameLayout page = new FrameLayout(activity);
+        LinearLayout instantsWrapper = new LinearLayout(activity);
+        View instants = new View(activity);
+        int instantsId = View.generateViewId();
+        instants.setId(instantsId);
+        instantsWrapper.addView(instants, new LinearLayout.LayoutParams(100, 100));
+        FrameLayout.LayoutParams wrapperLp = new FrameLayout.LayoutParams(100, 100, Gravity.BOTTOM | Gravity.END);
+        wrapperLp.bottomMargin = 20;
+        page.addView(instantsWrapper, wrapperLp);
+        root.addView(page, new FrameLayout.LayoutParams(400, 1000));
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        View tab = new View(activity);
+        tab.setSelected(true);
+        bar.addView(tab, new LinearLayout.LayoutParams(120, 96));
+        root.addView(bar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, 96, Gravity.BOTTOM));
+
+        activity.setContentView(root);
+        controller.visible();
+
+        View decor = activity.getWindow().getDecorView();
+        decor.measure(
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, 400, 1000);
+
+        FloatingAboveBar floating = new FloatingAboveBar(root, instantsId);
+        floating.lookSoon();
+        int[] pageLocation = new int[2];
+        page.getLocationInWindow(pageLocation);
+        int limitY = pageLocation[1] + instantsWrapper.getBottom() - 84;
+        // Clamping by 84px lifts margin from 20 to 104 without adding an extra 10dp (20px) upward jump.
+        assertTrue(floating.enforce(limitY));
+        assertEquals(104, ((FrameLayout.LayoutParams) instantsWrapper.getLayoutParams()).bottomMargin);
+
+        bar.removeCallbacks(null);
+        controller.destroy();
+    }
 }
