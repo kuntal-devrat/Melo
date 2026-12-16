@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.7-dev.2
+
+#### Bug Fixes
+- **Reopened Comments sheet (AMOLED / Material You / Stock)**: always run `ShareSheetGlass` comment mount detection and layout/scroll nudges even when Liquid Glass or **Glass comments** is disabled, fixing disappearing comments without applying glass styling (fixes `#5`)
+- **DM Instants clamping (`FloatingAboveBar`)**: clamp DM Instants flush to the floating pill's top edge without an extra `10dp` upward jump, restoring default spacing above the navbar
+
+#### Improvements
+- **120 FPS feed & carousel scrolling**: stop `RoundedViewWatcher.onPreDraw()` from dropping frames when outlines/scales update, skip idle/non-dirty `CarouselPeek.refreshKnown()` reflection work on non-layout draw passes, and cache child counts in `RoundedCorners` to skip redundant ancestor walks during pure scroll passes (addresses `#3`)
+
 ## v0.1.7-dev.1
 
 #### New Features
