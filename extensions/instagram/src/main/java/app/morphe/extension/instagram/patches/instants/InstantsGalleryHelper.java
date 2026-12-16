@@ -80,6 +80,7 @@ public final class InstantsGalleryHelper {
     private static File sPendingVideoSource;
     private static String sPendingVideoRotation;
     private static android.media.MediaPlayer sPreviewPlayer;
+    private static android.view.Surface sPreviewSurface;
     private static android.view.TextureView sPreviewTexture;
     private static int sPendingVideoW;
     private static int sPendingVideoH;
@@ -550,17 +551,30 @@ public final class InstantsGalleryHelper {
             texture.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
                 @Override
                 public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture surface, int w, int h) {
+                    android.media.MediaPlayer player = null;
+                    android.view.Surface playerSurface = null;
                     try {
-                        android.media.MediaPlayer player = new android.media.MediaPlayer();
+                        player = new android.media.MediaPlayer();
                         player.setDataSource(source.getAbsolutePath());
-                        player.setSurface(new android.view.Surface(surface));
+                        playerSurface = new android.view.Surface(surface);
+                        player.setSurface(playerSurface);
                         player.setLooping(true);
                         player.setVolume(0f, 0f);
                         player.prepare();
                         player.start();
                         sPreviewPlayer = player;
+                        sPreviewSurface = playerSurface;
+                        player = null;
+                        playerSurface = null;
                         log("live video preview started");
                     } catch (Throwable t) {
+                        if (player != null) {
+                            try {
+                                player.release();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (playerSurface != null) playerSurface.release();
                         log("live video preview failed", t);
                     }
                 }
@@ -598,6 +612,14 @@ public final class InstantsGalleryHelper {
             }
             try {
                 player.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        android.view.Surface surface = sPreviewSurface;
+        sPreviewSurface = null;
+        if (surface != null) {
+            try {
+                surface.release();
             } catch (Throwable ignored) {
             }
         }
@@ -717,12 +739,12 @@ public final class InstantsGalleryHelper {
 
     private static void removePreviewOverlay() {
         sOverlayShown = false;
+        releaseVideoPreview();
         Activity activity = cameraActivity();
         if (activity == null) return;
         View content = activity.findViewById(android.R.id.content);
         if (!(content instanceof ViewGroup)) return;
         ViewGroup root = (ViewGroup) content;
-        releaseVideoPreview();
         removeTagged(root);
         View container = viewfinderContainer(root);
         if (container instanceof ViewGroup) removeTagged((ViewGroup) container);
