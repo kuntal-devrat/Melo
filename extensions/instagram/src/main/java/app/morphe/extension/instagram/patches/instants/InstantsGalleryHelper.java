@@ -61,6 +61,12 @@ public final class InstantsGalleryHelper {
     private static WeakReference<View> watchedContainer = new WeakReference<>(null);
     private static boolean sOverlayShown;
     private static volatile boolean cameraOpen;
+    /**
+     * Camera-session and pick identities: a background decode/transcode may
+     * only commit its result and show its preview while both still match.
+     */
+    private static volatile int sCameraSession;
+    private static volatile int sPickId;
     /** The picked image waiting for the next shutter press. */
     private static Bitmap sPendingBitmap;
 
@@ -143,6 +149,8 @@ public final class InstantsGalleryHelper {
 
     /** The camera's view model is being created: the camera screen is opening. */
     public static void onCameraOpened() {
+        sCameraSession++;
+        sPickId++;
         cameraOpen = true;
         Activity activity = activityRef.get();
         if (activity != null) cameraActivityRef = new WeakReference<>(activity);
@@ -200,6 +208,8 @@ public final class InstantsGalleryHelper {
 
     /** The camera's view model was cleared: the camera screen is closing. */
     public static void onCameraClosed() {
+        sCameraSession++;
+        sPickId++;
         cameraOpen = false;
         MAIN.removeCallbacks(VISIBILITY_TICK);
         log("camera closed");
@@ -405,6 +415,7 @@ public final class InstantsGalleryHelper {
      */
     /** Clears the pending pick and takes its preview away. */
     private static void clearPendingPick() {
+        sPickId++;
         sPendingBitmap = null;
         sPendingVideoFile = null;
         sPendingVideoThumb = null;
@@ -803,14 +814,19 @@ public final class InstantsGalleryHelper {
      * pending media for the next shutter press.
      */
     public static void handlePickedUri(final Context context, final Uri uri) {
+        final int session = sCameraSession;
+        final int pickId = ++sPickId;
         new Thread(() -> {
             try {
+                if (!isCurrentPick(session, pickId)) return;
                 // A new pick starts with a fresh framing; re-showing the same
                 // pick later keeps whatever the user framed.
-                resetFraming();
+                MAIN.post(() -> {
+                    if (isCurrentPick(session, pickId)) resetFraming();
+                });
                 String type = context.getContentResolver().getType(uri);
                 if (type != null && type.startsWith("video/")) {
-                    loadVideo(context, uri);
+                    loadVideo(context, uri, session, pickId);
                     return;
                 }
                 Bitmap bitmap = decodeImage(context, uri);
@@ -818,15 +834,26 @@ public final class InstantsGalleryHelper {
                     log("picked image could not be decoded");
                     return;
                 }
+                if (!isCurrentPick(session, pickId)) {
+                    log("stale picked image ignored");
+                    return;
+                }
                 sPendingBitmap = bitmap;
                 sPendingVideoThumb = null;
                 sPendingVideoSource = null;
                 log("picked image " + bitmap.getWidth() + "x" + bitmap.getHeight());
-                MAIN.post(InstantsGalleryHelper::showPreviewOverlay);
+                MAIN.post(() -> {
+                    if (isCurrentPick(session, pickId)) showPreviewOverlay();
+                });
             } catch (Throwable t) {
                 log("handling picked uri failed", t);
             }
         }, "MeloInstantsPick").start();
+    }
+
+    /** Whether an in-flight pick still belongs to the open camera and is newest. */
+    private static boolean isCurrentPick(int session, int pickId) {
+        return cameraOpen && sCameraSession == session && sPickId == pickId;
     }
 
     /** Longest side a picked image is decoded to (aspect kept). */
@@ -836,7 +863,7 @@ public final class InstantsGalleryHelper {
      * Copies a picked video into the app's cache and records its size, so the
      * capture pipeline can work from it like it works from a recording.
      */
-    private static void loadVideo(Context context, Uri uri) {
+    private static void loadVideo(Context context, Uri uri, int session, int pickId) {
         try {
             // External cache keeps the file inspectable via adb while debugging.
             File base = context.getExternalCacheDir() != null
@@ -887,6 +914,12 @@ public final class InstantsGalleryHelper {
                 out.delete();
                 return;
             }
+            if (!isCurrentPick(session, pickId)) {
+                log("stale picked video ignored");
+                //noinspection ResultOfMethodCallIgnored
+                out.delete();
+                return;
+            }
             // Show the preview as soon as the first frame is decoded — the
             // transcode below can take a few seconds on long clips.
             sPendingBitmap = null;
@@ -895,7 +928,9 @@ public final class InstantsGalleryHelper {
             sPendingVideoRotation = readRotation(out);
             sPendingVideoW = width;
             sPendingVideoH = height;
-            MAIN.post(InstantsGalleryHelper::showPreviewOverlay);
+            MAIN.post(() -> {
+                if (isCurrentPick(session, pickId)) showPreviewOverlay();
+            });
 
             // Instagram's instant pipeline is built for its own H.264
             // recordings; HEVC/AV1 sources upload as corrupted frames. Convert
@@ -920,6 +955,12 @@ public final class InstantsGalleryHelper {
                 }
             }
 
+            if (!isCurrentPick(session, pickId)) {
+                log("stale picked video ignored before commit");
+                //noinspection ResultOfMethodCallIgnored
+                out.delete();
+                return;
+            }
             sPendingVideoFile = out;
             sPendingVideoSource = out;
             log("picked video " + width + "x" + height + " " + durationMs + "ms"
@@ -1154,6 +1195,7 @@ public final class InstantsGalleryHelper {
         if (source == null || source.isRecycled()) return original;
         Bitmap result = cropToFraming(source);
         if (result == null) result = source.copy(Bitmap.Config.ARGB_8888, true);
+        sPickId++;
         sPendingBitmap = null;
         sPendingVideoThumb = null;
         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
