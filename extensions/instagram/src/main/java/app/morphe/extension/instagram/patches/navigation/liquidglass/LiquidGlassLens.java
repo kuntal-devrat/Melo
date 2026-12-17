@@ -1396,6 +1396,7 @@ final class LiquidGlassLens extends View {
             for (int i = 0; i <= barIndex; i++) {
                 View child = parent.getChildAt(i);
                 if (child.getVisibility() != VISIBLE || child.getAlpha() == 0f) continue;
+                if (child instanceof EdgeBlurView) continue;
                 int save = rc.save();
                 rc.translate(child.getLeft() + child.getTranslationX(), child.getTop() + child.getTranslationY());
                 child.draw(rc);

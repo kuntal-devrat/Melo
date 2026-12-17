@@ -51,6 +51,7 @@ public class InstagramDialogBox{
         if (hasPositiveButton || hasNegativeButton) {
             updateMenuCorners(dialog);
         }
+        app.morphe.extension.instagram.patches.navigation.GlassNavigationBar.applyDialogGlass(dialog);
         return dialog;
     }
 

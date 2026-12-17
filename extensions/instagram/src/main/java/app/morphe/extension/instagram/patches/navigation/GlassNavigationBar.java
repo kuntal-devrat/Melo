@@ -8,17 +8,21 @@ package app.morphe.extension.instagram.patches.navigation;
 
 import android.app.Activity;
 import android.app.Application;
+import android.app.Dialog;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import app.morphe.extension.instagram.patches.navigation.liquidglass.DialogGlassStyler;
 import app.morphe.extension.instagram.patches.navigation.liquidglass.LiquidGlassNavBar;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -33,6 +37,7 @@ public final class GlassNavigationBar {
     private static final String MAIN_ACTIVITY = "com.instagram.mainactivity.InstagramMainActivity";
 
     private static final Map<Activity, ViewTreeObserver.OnPreDrawListener> imeWatchers = new WeakHashMap<>();
+    private static volatile WeakReference<Activity> activeActivity = new WeakReference<>(null);
     private static volatile boolean registered;
 
     private GlassNavigationBar() {
@@ -50,18 +55,32 @@ public final class GlassNavigationBar {
             ((Application) appCtx).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override
                 public void onActivityStarted(@NonNull Activity activity) {
-                    if (!MAIN_ACTIVITY.equals(activity.getClass().getName())) return;
-                    if (!LiquidGlassNavBar.barActive()) return;
-                    LiquidGlassNavBar.installBeforeFirstDraw(activity);
-                    attachImeWatcher(activity);
+                    String name = activity.getClass().getName();
+                    if (name.startsWith("com.instagram.")) {
+                        activeActivity = new WeakReference<>(activity);
+                    }
+                    if (MAIN_ACTIVITY.equals(name)) {
+                        if (!LiquidGlassNavBar.barActive()) return;
+                        LiquidGlassNavBar.installBeforeFirstDraw(activity);
+                        attachImeWatcher(activity);
+                    } else if (name.startsWith("com.instagram.")) {
+                        LiquidGlassNavBar.onSecondaryActivityReady(activity);
+                    }
                 }
 
                 @Override
                 public void onActivityResumed(@NonNull Activity activity) {
-                    if (!MAIN_ACTIVITY.equals(activity.getClass().getName())) return;
-                    LiquidGlassNavBar.onMainActivityReady(activity);
-                    if (LiquidGlassNavBar.barActive()) {
-                        attachImeWatcher(activity);
+                    String name = activity.getClass().getName();
+                    if (name.startsWith("com.instagram.")) {
+                        activeActivity = new WeakReference<>(activity);
+                    }
+                    if (MAIN_ACTIVITY.equals(name)) {
+                        LiquidGlassNavBar.onMainActivityReady(activity);
+                        if (LiquidGlassNavBar.barActive()) {
+                            attachImeWatcher(activity);
+                        }
+                    } else if (name.startsWith("com.instagram.")) {
+                        LiquidGlassNavBar.onSecondaryActivityReady(activity);
                     }
                 }
 
@@ -85,6 +104,33 @@ public final class GlassNavigationBar {
      */
     public static boolean useSurfaceView(boolean original) {
         return LiquidGlassNavBar.useSurfaceView(original);
+    }
+
+    public static boolean isEffectsActive() {
+        return LiquidGlassNavBar.effectsActive();
+    }
+
+    public static void applyDialogGlass(@Nullable Dialog dialog) {
+        DialogGlassStyler.apply(dialog);
+    }
+
+    public static void onCdsBottomSheetStart(@Nullable Object fragment) {
+        LiquidGlassNavBar.onCdsBottomSheetStart(fragment, activeActivity.get());
+    }
+
+    public static void styleSettingsBackButton(@Nullable View backButton) {
+        DialogGlassStyler.styleSettingsBackButton(backButton);
+    }
+
+    public static void styleSettingsSearchBar(@Nullable View searchBar) {
+        DialogGlassStyler.styleSettingsSearchBar(searchBar);
+    }
+
+    public static void attachSettingsHeaderBlur(
+            @Nullable FrameLayout page,
+            @Nullable View body,
+            @Nullable View toolbar) {
+        DialogGlassStyler.attachSettingsHeaderBlur(page, body, toolbar);
     }
 
     private static void attachImeWatcher(@NonNull Activity activity) {

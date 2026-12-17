@@ -81,9 +81,11 @@ final class ShareGlassDrawable extends Drawable {
     float milk = 1f, rim = 1f;
     private int lookVersion;
     private View skip;
+    private View externalBackdropRoot;
     private boolean dark;
 
     private final int[] loc = new int[2];
+    private final int[] extLoc = new int[2];
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tintPaint = new Paint();
@@ -167,6 +169,33 @@ final class ShareGlassDrawable extends Drawable {
         this.skip = skip;
     }
 
+    /**
+     * Sets an external window root (such as the hosting Activity's DecorView) to sample as the
+     * blurred backdrop when this sheet is presented inside a separate Dialog window.
+     */
+    void setExternalBackdropRoot(View externalBackdropRoot) {
+        if (this.externalBackdropRoot == externalBackdropRoot) return;
+        this.externalBackdropRoot = externalBackdropRoot;
+        surfacesAt = -SURFACE_SCAN_MS;
+        invalidateSelf();
+    }
+
+    private View backdropRoot() {
+        return externalBackdropRoot != null && externalBackdropRoot.isAttachedToWindow()
+                ? externalBackdropRoot : host.getRootView();
+    }
+
+    private void hostOffsetIn(View root) {
+        if (externalBackdropRoot != null && root == externalBackdropRoot) {
+            host.getLocationOnScreen(loc);
+            externalBackdropRoot.getLocationOnScreen(extLoc);
+            loc[0] -= extLoc[0];
+            loc[1] -= extLoc[1];
+        } else {
+            host.getLocationInWindow(loc);
+        }
+    }
+
     void setDark(boolean dark) {
         if (this.dark == dark) return;
         this.dark = dark;
@@ -190,8 +219,9 @@ final class ShareGlassDrawable extends Drawable {
     private int visibleHeight(Rect b) {
         // A preview's sheet is all there is: it ends at the preview's bottom.
         if (inPreview()) return b.height();
-        host.getLocationInWindow(loc);
-        return Math.max(0, host.getRootView().getHeight() - (loc[1] + b.top));
+        View root = backdropRoot();
+        hostOffsetIn(root);
+        return Math.max(0, root.getHeight() - (loc[1] + b.top));
     }
 
     /** Whether the sheet is a preview's (the menu's demos, the Glass studio), not Instagram's. */
@@ -241,7 +271,7 @@ final class ShareGlassDrawable extends Drawable {
         }
         float blur = BLUR_DP * frost * density;
         // What the blur reaches past the sheet's edges, limited to the window.
-        View root = host.getRootView();
+        View root = backdropRoot();
         float left = -blur, top = -blur, right = w + blur, bottom = h + blur;
         // In Instagram, only what's on screen. Not in a preview: the Glass studio's slide by and
         // hold still once drawn, so a frame drawn mid-slide would keep the window's edge in it.
@@ -264,7 +294,11 @@ final class ShareGlassDrawable extends Drawable {
         boolean gpuAmbient = false;
         int aw = 0;
         int ah = 0;
-        if (part == GlassLook.COMMENTS && dark && loc[1] >= Math.round(120f * density)) {
+        boolean allowAmbient = LiquidGlassNavBar.glassAmbientLight();
+        if (allowAmbient
+                && (part == GlassLook.COMMENTS || part == GlassLook.SHARE)
+                && dark
+                && loc[1] >= Math.round(48f * density)) {
             if (surfaces.isEmpty()) {
                 float bandPx = COMMENTS_AMBIENT_BAND_DP * density;
                 float minX = w * COMMENTS_AMBIENT_INSET_L;
@@ -310,7 +344,8 @@ final class ShareGlassDrawable extends Drawable {
                 } finally {
                     rc.restoreToCount(ambSave);
                 }
-            } else if (part == GlassLook.COMMENTS && ambientValid && ambientFill != null && dark) {
+            } else if (allowAmbient && (part == GlassLook.COMMENTS || part == GlassLook.SHARE)
+                    && ambientValid && ambientFill != null && dark) {
                 ambientMatrix.reset();
                 ambientMatrix.setScale(w / (float) COMMENTS_AMBIENT_W, h / (float) COMMENTS_AMBIENT_H);
                 ambientPaint.setXfermode(lightenMode);
@@ -462,6 +497,14 @@ final class ShareGlassDrawable extends Drawable {
      */
     private void recordBelow(RecordingCanvas rc, float minX, float minY, float maxX, float maxY) {
         findSurfaces();
+        if (externalBackdropRoot != null && externalBackdropRoot.isAttachedToWindow()) {
+            hostOffsetIn(externalBackdropRoot);
+            int save = rc.save();
+            rc.translate(-loc[0], -loc[1]);
+            drawWithoutSurfaces(rc, externalBackdropRoot);
+            rc.restoreToCount(save);
+            return;
+        }
         View path = host;
         // The host's top left in the current parent's coordinates.
         float px = host.getLeft() + host.getTranslationX();
@@ -507,7 +550,7 @@ final class ShareGlassDrawable extends Drawable {
         if (now - surfacesAt < SURFACE_SCAN_MS) return;
         surfacesAt = now;
         surfaces.clear();
-        collectSurfaces(host.getRootView());
+        collectSurfaces(backdropRoot());
     }
 
     private void collectSurfaces(View v) {

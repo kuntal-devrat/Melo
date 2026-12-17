@@ -14,6 +14,7 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -38,6 +39,17 @@ private object UseSurfaceViewFingerprint : Fingerprint(
                 ?.name == "getEnforceTextureView"
         } == true
     },
+)
+
+/**
+ * Meta/Instagram CDS DialogFragment bottom sheets ({@code FoaCdsContainer}, e.g. Account Switcher)
+ * run inside a separate Dialog window outside {@code bottom_sheet_container}.
+ */
+private object IgCdsBottomSheetDialogFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Landroid/app/Dialog;",
+    parameters = listOf("Landroid/os/Bundle;"),
+    strings = listOf("onCreateDialog() is not supported for CDS full screen."),
 )
 
 @Suppress("unused")
@@ -73,6 +85,21 @@ val glassNavigationBarPatch =
                         )
                     }
                 }
+            }
+            runCatching { IgCdsBottomSheetDialogFingerprint.classDefOrNull }.getOrNull()?.let { cdsClass ->
+                mutableClassDefBy(cdsClass.type).methods
+                    .firstOrNull { it.name == "onStart" && it.parameters.isEmpty() && it.returnType == "V" }
+                    ?.apply {
+                        val returns = instructions.withIndex()
+                            .filter { it.value.opcode == Opcode.RETURN_VOID }
+                            .map { it.index }
+                        returns.asReversed().forEach { index ->
+                            addInstructions(
+                                index,
+                                "invoke-static { p0 }, $GLASS_EXTENSION_CLASS->onCdsBottomSheetStart(Ljava/lang/Object;)V",
+                            )
+                        }
+                    }
             }
         }
     }
