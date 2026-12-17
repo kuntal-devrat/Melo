@@ -59,12 +59,16 @@ final class SurfaceSnapshots {
     private static long pausedUntil;
     /** How long to wait before trying again to copy a surface that had nothing to copy. */
     private static final long RETRY_MS = 3000;
+    /** Cap background blurred-video PixelCopy readbacks (~30fps) so 120Hz scroll stays unblocked. */
+    private static final long COPY_INTERVAL_MS = 33;
 
     private static final class Entry {
         final WeakReference<SurfaceView> view;
         /** The latest finished copy, and the one being copied into. */
         Bitmap shown, spare;
         boolean inFlight;
+        boolean updated;
+        long lastCopyAt;
         /** When copying may be tried again after a failure; logged once per surface. */
         long retryAt;
         boolean failureLogged;
@@ -106,25 +110,28 @@ final class SurfaceSnapshots {
             SurfaceView view = entry.view.get();
             if (!usable(view) || !visibleBounds(view)) continue;
             if (!RectF.intersects(clip, region)) continue;
-            if (now < entry.retryAt) continue;
-            request(entry, view);
+            if (now < entry.retryAt || now - entry.lastCopyAt < COPY_INTERVAL_MS) continue;
+            request(entry, view, now);
         }
     }
 
     /**
-     * Whether a finished copy of a video shows in {@code region} (the bar's parent's
-     * coordinates): it plays on without the views knowing, so the glass has to be recorded again
-     * every frame to follow it.
+     * Whether a new finished copy of a video arrived in {@code region} (the bar's parent's
+     * coordinates) since the last check, so the glass only re-records when a fresh frame landed.
      */
     boolean copying(RectF region) {
         if (entries.isEmpty() || !(bar.getParent() instanceof ViewGroup)) return false;
         ((ViewGroup) bar.getParent()).getLocationInWindow(parentLocation);
+        boolean dirty = false;
         for (Entry entry : entries) {
             SurfaceView view = entry.view.get();
-            if (entry.shown == null || !usable(view) || !visibleBounds(view)) continue;
-            if (RectF.intersects(clip, region)) return true;
+            if (entry.shown == null || !entry.updated || !usable(view) || !visibleBounds(view)) continue;
+            if (RectF.intersects(clip, region)) {
+                entry.updated = false;
+                dirty = true;
+            }
         }
-        return false;
+        return dirty;
     }
 
     /**
@@ -184,7 +191,7 @@ final class SurfaceSnapshots {
         return !clip.isEmpty();
     }
 
-    private void request(Entry entry, SurfaceView view) {
+    private void request(Entry entry, SurfaceView view, long now) {
         if (entry.inFlight) return;
         int w = Math.max(1, view.getWidth() / DOWNSCALE);
         int h = Math.max(1, view.getHeight() / DOWNSCALE);
@@ -193,6 +200,7 @@ final class SurfaceSnapshots {
         }
         Bitmap target = entry.spare;
         entry.inFlight = true;
+        entry.lastCopyAt = now;
         try {
             // The whole surface, scaled into the small bitmap; drawn back over the view's bounds.
             PixelCopy.request(view, target, result -> {
@@ -202,6 +210,7 @@ final class SurfaceSnapshots {
                     // shows through instead. Try again later rather than every frame.
                     entry.retryAt = SystemClock.uptimeMillis() + RETRY_MS;
                     entry.shown = null;
+                    entry.updated = false;
                     if (!entry.failureLogged) {
                         entry.failureLogged = true;
                         android.util.Log.i(LiquidGlassNavBar.TAG, "Can't copy the video under the bar "
@@ -212,6 +221,7 @@ final class SurfaceSnapshots {
                 Bitmap previous = entry.shown;
                 entry.shown = target;
                 entry.spare = previous;
+                entry.updated = true;
             }, handler);
         } catch (RuntimeException e) {
             // A surface torn down between the check and the copy.

@@ -58,7 +58,7 @@ final class ShareGlassDrawable extends Drawable {
     /** A thick frosted material: the feed behind shows as soft color only. */
     private static final float BLUR_DP = 44f;
     /** The backdrop is recorded and blurred at this fraction of the screen's resolution. */
-    private static final float SCALE = 0.4f;
+    private static final float SCALE = 0.25f;
     /** How far down the top rim and sheen run. */
     private static final float RIM_FADE_DP = 28f;
     private static final float SHEEN_DP = 90f;
@@ -310,14 +310,20 @@ final class ShareGlassDrawable extends Drawable {
                     commentsAmbientNode = new RenderNode("CommentsAmbientStrip");
                     commentsAmbientNode.setClipToBounds(true);
                 }
-                commentsAmbientNode.setPosition(0, 0, aw, ah);
-                RecordingCanvas ac = commentsAmbientNode.beginRecording(aw, ah);
-                try {
-                    ac.scale(aw / capW, ah / bandPx);
-                    ac.translate(-minX, bandPx);
-                    recordBelow(ac, minX, -bandPx, maxX, 0f);
-                } finally {
-                    commentsAmbientNode.endRecording();
+                long now = SystemClock.uptimeMillis();
+                if (!commentsAmbientNode.hasDisplayList()
+                        || commentsAmbientNode.getWidth() != aw || commentsAmbientNode.getHeight() != ah
+                        || now - ambientSampledAt >= COMMENTS_AMBIENT_INTERVAL_MS) {
+                    ambientSampledAt = now;
+                    commentsAmbientNode.setPosition(0, 0, aw, ah);
+                    RecordingCanvas ac = commentsAmbientNode.beginRecording(aw, ah);
+                    try {
+                        ac.scale(aw / capW, ah / bandPx);
+                        ac.translate(-minX, bandPx);
+                        recordBelow(ac, minX, -bandPx, maxX, 0f);
+                    } finally {
+                        commentsAmbientNode.endRecording();
+                    }
                 }
                 gpuAmbient = true;
                 ambientValid = false;

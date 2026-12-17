@@ -47,8 +47,8 @@ import java.util.WeakHashMap;
  * margins or touch listeners, and restores original drawables if a toggle is turned off.
  */
 final class OverlayGlassController {
-    private static final long SCAN_INTERVAL_MS = 320L;
-    private static final long MIN_EAGER_SCAN_MS = 120L;
+    private static final long SCAN_INTERVAL_MS = 450L;
+    private static final long MIN_EAGER_SCAN_MS = 180L;
     private static final long STORY_VIDEO_REFRESH_MS = 33L;
     private static final long DM_BLUR_REFRESH_MS = 33L;
     private static final float STORY_BLUR_DP = 14f;
@@ -484,10 +484,16 @@ final class OverlayGlassController {
             }
 
             if (depth >= 24 || !(v instanceof ViewGroup)) return;
+            if (!feedPills && isFeedScrollContainer(v)) return;
             ViewGroup g = (ViewGroup) v;
             for (int i = 0, n = g.getChildCount(); i < n; i++) {
                 scanTree(g.getChildAt(i), extraHeaders, searchPills, dmThread, storyBar, feedPills, ambientLight, dark, depth + 1);
             }
+        }
+
+        private static boolean isFeedScrollContainer(View v) {
+            String name = v.getClass().getName();
+            return name.endsWith("RecyclerView") || name.endsWith("ListView");
         }
 
         private boolean isExtraHeaderId(int id) {
@@ -833,7 +839,9 @@ final class OverlayGlassController {
                     || nw != lastStoryW || nh != lastStoryStripH
                     || !storyBackdropNode.hasDisplayList();
             long now = SystemClock.uptimeMillis();
-            boolean mediaActive = media.isDirty() || (storyHasTexture && now - lastStoryDrawAt >= STORY_VIDEO_REFRESH_MS);
+            boolean mediaActive = storyHasTexture
+                    ? (now - lastStoryDrawAt >= STORY_VIDEO_REFRESH_MS)
+                    : media.isDirty();
             if (geometryChanged || mediaActive) {
                 storyBackdropNode.setPosition(0, 0, nw, nh);
                 RecordingCanvas rc = storyBackdropNode.beginRecording(nw, nh);

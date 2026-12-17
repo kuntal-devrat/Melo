@@ -122,6 +122,11 @@ final class HeaderBlurController {
         android.graphics.RenderNode searchBackdrop;
         android.graphics.RenderEffect searchBlur;
         int searchBlurRadius = -1;
+        /** Cached child view refs inside header/scroller to avoid per-frame findViewById walks. */
+        WeakReference<View> titleTextRef;
+        WeakReference<View> titleChevronRef;
+        WeakReference<View> storiesRowRef;
+        WeakReference<View> storiesTrayRef;
         float lastSearchOffX = Float.NaN, lastSearchOffY = Float.NaN;
         long searchCheckedAt;
 
@@ -139,13 +144,20 @@ final class HeaderBlurController {
 
         /** What the glass circles refract: the page below the blur, in page coordinates. */
         void drawBackdrop(Canvas rc) {
+            int maxBottom = wrapper.getTop() + wrapper.getHeight() + blur.extraTop;
+            int pageW = page.getWidth();
             int index = page.indexOfChild(blur);
             for (int i = 0; i < index; i++) {
                 View child = page.getChildAt(i);
                 if (child.getVisibility() != View.VISIBLE || child.getAlpha() == 0f) continue;
                 if (child instanceof EdgeBlurView) continue;
+                float left = child.getLeft() + child.getTranslationX();
+                float top = child.getTop() + child.getTranslationY();
+                if (left >= pageW || left + child.getWidth() <= 0 || top >= maxBottom || top + child.getHeight() <= 0) {
+                    continue;
+                }
                 int save = rc.save();
-                rc.translate(child.getLeft() + child.getTranslationX(), child.getTop() + child.getTranslationY());
+                rc.translate(left, top);
                 child.draw(rc);
                 rc.restoreToCount(save);
             }
@@ -975,11 +987,23 @@ final class HeaderBlurController {
      * At the very top, over the stories row, and while the stories tray hangs below the header,
      * the background is plain, so it keeps Instagram's own color there.
      */
+    private static View cachedFind(WeakReference<View> ref, View parent, int id, boolean[] hit) {
+        View v = ref != null ? ref.get() : null;
+        if (v != null && v.isAttachedToWindow()) {
+            hit[0] = true;
+            return v;
+        }
+        hit[0] = false;
+        return id != 0 && parent != null ? parent.findViewById(id) : null;
+    }
+
     private void enforceTitle(Header h, View scroller, boolean trayShown) {
         if (h.header == h.wrapper) return;
         boolean white = LiquidGlassNavBar.whiteHeaderTitle()
                 && !trayShown && !storiesUnderHeader(h, scroller);
-        View title = titleTextId != 0 ? h.header.findViewById(titleTextId) : null;
+        boolean[] hit = new boolean[1];
+        View title = cachedFind(h.titleTextRef, h.header, titleTextId, hit);
+        if (!hit[0] && title != null) h.titleTextRef = new WeakReference<>(title);
         if (title instanceof TextView) {
             TextView text = (TextView) title;
             if (text.getTextColors() != h.titleWhite) h.titleOwn = text.getTextColors();
@@ -991,7 +1015,8 @@ final class HeaderBlurController {
                 text.setShadowLayer(0f, 0f, 0f, 0);
             }
         }
-        View view = titleChevronId != 0 ? h.header.findViewById(titleChevronId) : null;
+        View view = cachedFind(h.titleChevronRef, h.header, titleChevronId, hit);
+        if (!hit[0] && view != null) h.titleChevronRef = new WeakReference<>(view);
         if (view instanceof ImageView) {
             ImageView chevron = (ImageView) view;
             if (chevron.getColorFilter() != h.chevronWhite) h.chevronOwn = chevron.getColorFilter();
@@ -1006,7 +1031,11 @@ final class HeaderBlurController {
     /** The feed is at its top: nothing above it, or its stories row still reaches under the header. */
     private boolean storiesUnderHeader(Header h, View scroller) {
         if (scroller == null || !scroller.canScrollVertically(-1)) return true;
-        View row = storiesRowId != 0 ? scroller.findViewById(storiesRowId) : null;
+        View row = h.storiesRowRef != null ? h.storiesRowRef.get() : null;
+        if (row == null || !row.isAttachedToWindow()) {
+            row = storiesRowId != 0 ? scroller.findViewById(storiesRowId) : null;
+            if (row != null) h.storiesRowRef = new WeakReference<>(row);
+        }
         if (row == null || !row.isShown() || row.getHeight() == 0) return false;
         row.getLocationInWindow(location);
         int rowBottom = location[1] + row.getHeight();
@@ -1020,12 +1049,21 @@ final class HeaderBlurController {
      * have in Instagram.
      */
     private int trayColor(Header h, boolean dark) {
-        return trayColor(h.header, h.wrapper, h.page, dark);
+        if (storiesTrayId == 0 || h.header == h.wrapper) return 0;
+        View tray = h.storiesTrayRef != null ? h.storiesTrayRef.get() : null;
+        if (tray == null || !tray.isAttachedToWindow()) {
+            tray = h.wrapper.findViewById(storiesTrayId);
+            if (tray != null) h.storiesTrayRef = new WeakReference<>(tray);
+        }
+        return trayColorFromView(h.header, h.wrapper, h.page, tray, dark);
     }
 
     int trayColor(View header, View wrapper, View page, boolean dark) {
         if (storiesTrayId == 0 || header == wrapper) return 0;
-        View tray = wrapper.findViewById(storiesTrayId);
+        return trayColorFromView(header, wrapper, page, wrapper.findViewById(storiesTrayId), dark);
+    }
+
+    private int trayColorFromView(View header, View wrapper, View page, View tray, boolean dark) {
         if (tray == null || !tray.isShown() || tray.getHeight() == 0 || tray.getAlpha() == 0f) return 0;
         // Instagram leaves the tray laid out and shown after its story children are gone.
         if (tray instanceof ViewGroup && !hasVisibleChild(tray)) return 0;

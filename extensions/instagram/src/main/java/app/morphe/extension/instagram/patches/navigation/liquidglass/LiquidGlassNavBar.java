@@ -11,9 +11,12 @@ import android.content.ContextWrapper;
 import android.content.res.Resources;
 import android.os.Build;
 import android.util.Log;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.Window;
+import android.view.WindowManager;
 
 import java.lang.reflect.Field;
 import java.util.WeakHashMap;
@@ -149,18 +152,55 @@ public final class LiquidGlassNavBar {
             Log.e(TAG, "Failed to watch for share/comments sheets", t);
         }
         if (!barActive()) return;
+        applyHighRefreshRate(activity);
         installTabBar(activity);
     }
 
     public static void onSecondaryActivityReady(Activity activity) {
         if (activity == null) return;
         try {
+            if (barActive()) applyHighRefreshRate(activity);
             ShareSheetGlass.watch(activity);
             if (!effectsActive()) return;
             OverlayGlassController.watch(activity);
             OverlayGlassController.rescanSoon(activity);
         } catch (Throwable t) {
             Log.e(TAG, "Failed to watch modal activity sheets", t);
+        }
+    }
+
+    /**
+     * Requests the highest refresh rate at the active physical display resolution so LTPO/OEM
+     * governors do not drop Instagram down to 60Hz when floating overlays or TextureViews are active.
+     */
+    @SuppressWarnings("deprecation")
+    private static void applyHighRefreshRate(Activity activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            Window window = activity.getWindow();
+            if (window == null) return;
+            Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? activity.getDisplay()
+                    : activity.getWindowManager().getDefaultDisplay();
+            if (display == null) return;
+            Display.Mode current = display.getMode();
+            if (current == null) return;
+            Display.Mode best = current;
+            for (Display.Mode mode : display.getSupportedModes()) {
+                if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                        && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                        && mode.getRefreshRate() > best.getRefreshRate()) {
+                    best = mode;
+                }
+            }
+            if (best.getRefreshRate() >= 90f && best.getModeId() != current.getModeId()) {
+                WindowManager.LayoutParams lp = window.getAttributes();
+                if (lp.preferredDisplayModeId != best.getModeId()) {
+                    lp.preferredDisplayModeId = best.getModeId();
+                    window.setAttributes(lp);
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 

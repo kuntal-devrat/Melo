@@ -230,7 +230,7 @@ public final class CarouselPeek {
 
     static void refreshKnown(boolean laidOut) {
         if (known.isEmpty()) return;
-        for (View pagerView : new ArrayList<>(known.keySet())) {
+        for (View pagerView : known.keySet()) {
             if (pagerView == null || !pagerView.isAttachedToWindow() || !pagerView.isShown()) continue;
             if (!laidOut && !pagerView.isDirty()) continue;
             try {

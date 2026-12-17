@@ -114,7 +114,8 @@ final class AmbientGlowDrawable extends Drawable {
         boolean videoActive = tv != null || sv != null;
         long interval = videoActive ? VIDEO_REFRESH_MS : IMAGE_REFRESH_MS;
         long now = SystemClock.uptimeMillis();
-        if (hasColors && !mediaDirty && now - lastSampleAt < interval) {
+        long minInterval = mediaDirty ? Math.min(interval, 66L) : interval;
+        if (hasColors && now - lastSampleAt < minInterval) {
             return false;
         }
         lastSampleAt = now;

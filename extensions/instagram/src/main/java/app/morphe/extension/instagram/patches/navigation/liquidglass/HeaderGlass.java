@@ -174,9 +174,11 @@ final class HeaderGlass {
     /** The header's buttons (shared with the controller, which keeps it up to date). */
     private final ArrayList<GlassButtonDrawable> drops;
 
+    private static final float BACKDROP_SCALE = 0.5f;
+
     private RenderNode shared;
     private RenderEffect blur;
-    private int width, height;
+    private int width, height, sharedW, sharedH;
     /** The shared backdrop has to be recorded again for this frame. */
     private boolean stale;
 
@@ -230,6 +232,7 @@ final class HeaderGlass {
 
     private boolean ensureBackdrop() {
         if (width <= 0 || height <= 0) return false;
+        syncLook();
         if (shared == null) {
             shared = new RenderNode("HeaderGlassBackdrop");
             // Its own layer, as the edge blur's backdrop has: the base color is drawn under the
@@ -237,11 +240,21 @@ final class HeaderGlass {
             // see-through parts stay empty and the light glass showed them as dark gray.
             shared.setUseCompositingLayer(true, null);
         }
-        if (!stale) return true;
+        if (blur == null) {
+            float radius = Math.max(1f, 12f * frost * density * BACKDROP_SCALE);
+            blur = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
+            shared.setRenderEffect(blur);
+        }
+        int nw = Math.max(1, Math.round(width * BACKDROP_SCALE));
+        int nh = Math.max(1, Math.round(height * BACKDROP_SCALE));
+        if (!stale && sharedW == nw && sharedH == nh && shared.hasDisplayList()) return true;
         stale = false;
-        shared.setPosition(0, 0, width, height);
-        RecordingCanvas rc = shared.beginRecording(width, height);
+        sharedW = nw;
+        sharedH = nh;
+        shared.setPosition(0, 0, nw, nh);
+        RecordingCanvas rc = shared.beginRecording(nw, nh);
         try {
+            rc.scale(nw / (float) width, nh / (float) height);
             backdrop.draw(rc);
         } finally {
             shared.endRecording();
@@ -331,10 +344,11 @@ final class HeaderGlass {
             self.shader.setFloatUniform("dp", density);
         }
         if (blur == null) {
-            float radius = 12f * frost * density;
+            float radius = Math.max(1f, 12f * frost * density * BACKDROP_SCALE);
             blur = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
+            shared.setRenderEffect(blur);
         }
-        // Only a change of what the shader is given needs a new effect.
+        // Only a change of what the shader is given needs a new effect (shared backdrop handles the blur once).
         if (!self.uniformsSet || !Arrays.equals(u, self.lastUniforms)) {
             RuntimeShader s = self.shader;
             for (int i = 0; i < 4; i++) s.setFloatUniform(DROP_NAMES[i], u[4 * i], u[4 * i + 1], u[4 * i + 2], u[4 * i + 3]);
@@ -346,9 +360,7 @@ final class HeaderGlass {
             s.setFloatUniform("glint", u[26], u[27], u[28], u[29]);
             s.setFloatUniform("glintOpp", u[30], u[31]);
             s.setFloatUniform("rimLight", u[32]);
-            // Blur first, then the lens.
-            self.effect = RenderEffect.createChainEffect(
-                    RenderEffect.createRuntimeShaderEffect(s, "content"), blur);
+            self.effect = RenderEffect.createRuntimeShaderEffect(s, "content");
             self.node.setRenderEffect(self.effect);
             System.arraycopy(u, 0, self.lastUniforms, 0, UNIFORMS);
             self.uniformsSet = true;
@@ -360,6 +372,7 @@ final class HeaderGlass {
         try {
             // The circle's node pixel (c, c) is the page point under the button's center.
             rc.translate(c - self.pageX, c - self.pageY);
+            rc.scale(width / (float) sharedW, height / (float) sharedH);
             rc.drawRenderNode(shared);
         } finally {
             node.endRecording();

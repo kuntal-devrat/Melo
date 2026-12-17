@@ -25,7 +25,8 @@ import android.view.Window;
  * window just above the pill (the content about to scroll underneath) a few times a second.
  */
 final class BackdropSampler {
-    private static final long INTERVAL_MS = 250;
+    // Rate-limit mid-scroll GPU window readbacks; settled sampling runs 150ms after scroll stops.
+    private static final long INTERVAL_MS = 650;
 
     interface Listener {
         void onLuminance(float luminance);

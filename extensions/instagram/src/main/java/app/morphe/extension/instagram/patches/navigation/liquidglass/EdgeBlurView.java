@@ -15,6 +15,7 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.RecordingCanvas;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
+import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.os.Build;
 import android.view.View;
@@ -41,8 +42,25 @@ final class EdgeBlurView extends View {
     private final Paint fadePaint = new Paint();
     private RenderNode backdrop;
     private RenderEffect blur;
+    private RuntimeShader bottomFadeShader;
+    private int bottomShaderBand = -1;
+    private float bottomShaderH = -1f, bottomShaderNh = -1f, bottomShaderRh = -1f;
     /** Downscale factor for Gaussian blur backdrop recordings; fade masks stay at full resolution. */
     private static final float BLUR_SCALE = 0.5f;
+    private static final String VERTICAL_FADE_SHADER =
+            "uniform shader content;\n" +
+            "uniform float band;\n" +
+            "uniform float scaleY;\n" +
+            "uniform float startFrac;\n" +
+            "uniform float endFrac;\n" +
+            "uniform float atTop;\n" +
+            "half4 main(float2 p) {\n" +
+            "  float sy = p.y * scaleY;\n" +
+            "  float u = atTop > 0.5 ? (1.0 - sy / band) : (sy / band);\n" +
+            "  float t = clamp((u - startFrac) / max(endFrac - startFrac, 0.0001), 0.0, 1.0);\n" +
+            "  float a = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);\n" +
+            "  return content.eval(p) * half(a);\n" +
+            "}\n";
     /**
      * The top variant's progressive blur: light and strong passes at half resolution, each
      * eased in smoothly so the blur builds progressively without 4 full-screen saveLayer passes.
@@ -56,8 +74,12 @@ final class EdgeBlurView extends View {
      */
     private static final float TOP_PAD_DP = 32f;
     private RenderNode[] levels;
+    private RuntimeShader[] levelShaders;
+    private float[] levelShaderBands;
     private Paint[] levelMasks;
     private int levelW = -1, levelH = -1;
+    private int levelEffectH = -1, levelEffectRh = -1;
+    private float levelEffectFrost = Float.NaN;
     private int maskHeight = -1;
     private boolean maskDark;
     private boolean dark;
@@ -104,7 +126,11 @@ final class EdgeBlurView extends View {
         float r = GlassLook.headerReach();
         if (f == frost && m == milk && r == reach) return;
         if (f != frost && levels != null) {
-            for (int i = 0; i < levels.length; i++) levels[i].setRenderEffect(levelBlur(i, f));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                levelEffectFrost = Float.NaN;
+            } else {
+                for (int i = 0; i < levels.length; i++) levels[i].setRenderEffect(levelBlur(i, f));
+            }
         }
         frost = f;
         milk = m;
@@ -248,6 +274,29 @@ final class EdgeBlurView extends View {
             drawLevels(canvas, w, h, rh, nw, nh);
             return;
         }
+        int band = h;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (bottomFadeShader == null) bottomFadeShader = new RuntimeShader(VERTICAL_FADE_SHADER);
+            float scaleY = h / (float) nh;
+            if (bottomShaderBand != band || bottomShaderH != h || bottomShaderNh != nh || bottomShaderRh != rh) {
+                bottomShaderBand = band;
+                bottomShaderH = h;
+                bottomShaderNh = nh;
+                bottomShaderRh = rh;
+                bottomFadeShader.setFloatUniform("band", Math.max(1f, band));
+                bottomFadeShader.setFloatUniform("scaleY", scaleY);
+                bottomFadeShader.setFloatUniform("startFrac", 0f);
+                bottomFadeShader.setFloatUniform("endFrac", 0.55f);
+                bottomFadeShader.setFloatUniform("atTop", 0f);
+                backdrop.setRenderEffect(RenderEffect.createChainEffect(
+                        RenderEffect.createRuntimeShaderEffect(bottomFadeShader, "content"), blur));
+            }
+            int s = canvas.save();
+            canvas.scale(w / (float) nw, h / (float) nh);
+            canvas.drawRenderNode(backdrop);
+            canvas.restoreToCount(s);
+            return;
+        }
         backdrop.setRenderEffect(blur);
 
         // Fade the blurred copy in from the top so the blur ramps up progressively.
@@ -262,14 +311,28 @@ final class EdgeBlurView extends View {
 
     /** Light to strong: each level covers the one before it where it has fully faded in. */
     private void drawLevels(Canvas canvas, int w, int h, int rh, int nw, int nh) {
+        boolean shaderMask = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
         if (levels == null) {
             levels = new RenderNode[TOP_RADII_DP.length];
+            if (shaderMask) {
+                levelShaders = new RuntimeShader[TOP_RADII_DP.length];
+                levelShaderBands = new float[TOP_RADII_DP.length];
+            }
             for (int i = 0; i < levels.length; i++) {
                 levels[i] = new RenderNode("LiquidGlassEdgeBlurLevel" + i);
-                levels[i].setRenderEffect(levelBlur(i, frost));
+                if (shaderMask) {
+                    levelShaders[i] = new RuntimeShader(VERTICAL_FADE_SHADER);
+                    levelShaderBands[i] = -1f;
+                } else {
+                    levels[i].setRenderEffect(levelBlur(i, frost));
+                }
             }
         }
+        int band = extent > 0 ? Math.min(extent, h) : h;
+        float tail = Math.min(0.85f, extraTop / (float) h);
         boolean recordLevels = levelW != nw || levelH != nh;
+        boolean refreshEffects = shaderMask && (recordLevels || levelEffectH != h
+                || levelEffectRh != rh || levelEffectFrost != frost);
         for (int i = 0; i < levels.length; i++) {
             RenderNode level = levels[i];
             if (recordLevels || !level.hasDisplayList()) {
@@ -281,17 +344,38 @@ final class EdgeBlurView extends View {
                     level.endRecording();
                 }
             }
-            int layer = canvas.saveLayer(0, 0, w, h, null);
-            int s = canvas.save();
-            // Scale by rh / nh (not h / nh) so backdrop recording aligns 1:1 without vertical squashing.
-            canvas.scale(w / (float) nw, rh / (float) nh);
-            canvas.drawRenderNode(level);
-            canvas.restoreToCount(s);
-            canvas.drawRect(0, 0, w, h, levelMasks[i]);
-            canvas.restoreToCount(layer);
+            if (shaderMask) {
+                if (refreshEffects || levelShaderBands[i] != band) {
+                    levelShaderBands[i] = band;
+                    RuntimeShader fs = levelShaders[i];
+                    fs.setFloatUniform("band", Math.max(1f, band));
+                    fs.setFloatUniform("scaleY", rh / (float) nh);
+                    fs.setFloatUniform("startFrac", TOP_RAMPS[i][0] * tail);
+                    fs.setFloatUniform("endFrac", TOP_RAMPS[i][1] * tail);
+                    fs.setFloatUniform("atTop", 1f);
+                    level.setRenderEffect(RenderEffect.createChainEffect(
+                            RenderEffect.createRuntimeShaderEffect(fs, "content"), levelBlur(i, frost)));
+                }
+                int s = canvas.save();
+                canvas.scale(w / (float) nw, rh / (float) nh);
+                canvas.drawRenderNode(level);
+                canvas.restoreToCount(s);
+            } else {
+                int layer = canvas.saveLayer(0, 0, w, h, null);
+                int s = canvas.save();
+                // Scale by rh / nh (not h / nh) so backdrop recording aligns 1:1 without vertical squashing.
+                canvas.scale(w / (float) nw, rh / (float) nh);
+                canvas.drawRenderNode(level);
+                canvas.restoreToCount(s);
+                canvas.drawRect(0, 0, w, h, levelMasks[i]);
+                canvas.restoreToCount(layer);
+            }
         }
         levelW = nw;
         levelH = nh;
+        levelEffectH = h;
+        levelEffectRh = rh;
+        levelEffectFrost = frost;
     }
 
     private static boolean intersects(View v, float x, float y, int w, int h) {
