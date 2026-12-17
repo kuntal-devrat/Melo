@@ -1286,6 +1286,13 @@ public class ScreenBuilder {
                     )
             );
             addPreference(
+                    helper.switchPreference(
+                            str("piko_instants_confirm_before_send"),
+                            str("piko_instants_confirm_before_send_desc"),
+                            Settings.INSTANTS_CONFIRM_BEFORE_SEND
+                    )
+            );
+            addPreference(
                     helper.availableWhen(
                             helper.switchPreference(
                                     str("piko_instants_allow_long_videos"),

@@ -21,6 +21,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
@@ -35,6 +38,11 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import app.morphe.extension.instagram.utils.IgStr;
 
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -60,6 +68,7 @@ public final class InstantsGalleryHelper {
     private static int sArmedPickId = -1;
 
     private static Bitmap sPendingBitmap;
+    private static volatile boolean sPendingFromCamera;
 
     // Framing in cutout-relative units, shared by the preview and publish crop.
     private static float sFrameZoom = 1f;
@@ -71,6 +80,7 @@ public final class InstantsGalleryHelper {
     private static Bitmap sPendingVideoThumb;
     private static File sPendingVideoFile;
     private static File sPendingVideoSource;
+    private static File sActivePreviewVideoSource;
     private static String sPendingVideoRotation;
     private static android.media.MediaPlayer sPreviewPlayer;
     private static android.view.Surface sPreviewSurface;
@@ -98,6 +108,38 @@ public final class InstantsGalleryHelper {
         }
     }
 
+    // In-settings "Confirm before sending Instants" toggle.
+    private static boolean confirmBeforeSendEnabled() {
+        try {
+            return app.morphe.extension.crimera.sharedPreference.SharedPref.getBooleanPref(
+                    app.morphe.extension.instagram.settings.Settings.INSTANTS_CONFIRM_BEFORE_SEND);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean hasPendingVisual() {
+        return sPendingBitmap != null || sPendingVideoThumb != null || sVideoProcessing;
+    }
+
+    private static String extStr(String name, String fallback) {
+        try {
+            String value = IgStr.str(name);
+            return (value != null && !value.isEmpty() && !value.equals(name)) ? value : fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    private static String extStrFmt(String name, String fallback, Object... args) {
+        try {
+            String value = IgStr.str(name, args);
+            return (value != null && !value.isEmpty() && !value.equals(name)) ? value : fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
     public static void setActivity(Activity activity) {
         activityRef = new WeakReference<>(activity);
         try {
@@ -113,12 +155,8 @@ public final class InstantsGalleryHelper {
                     return;
                 }
                 log("camera activity focus true");
-                if (cameraOpen) {
-                    MAIN.post(() -> {
-                        if (!sOverlayShown && (sPendingBitmap != null || sPendingVideoThumb != null)) {
-                            showPreviewOverlay();
-                        }
-                    });
+                if (cameraOpen && !sOverlayShown && hasPendingVisual()) {
+                    showPreviewOverlay();
                 }
             });
         } catch (Throwable t) {
@@ -134,7 +172,7 @@ public final class InstantsGalleryHelper {
     }
 
     public static void onCameraOpened() {
-        if (!galleryUploadEnabled()) {
+        if (!galleryUploadEnabled() && !confirmBeforeSendEnabled()) {
 
             onCameraClosed();
             return;
@@ -144,6 +182,7 @@ public final class InstantsGalleryHelper {
             sPickId++;
             sAttemptId++;
             cameraOpen = true;
+            sPendingFromCamera = false;
             sArmedSession = -1;
             sArmedPickId = -1;
         }
@@ -151,7 +190,11 @@ public final class InstantsGalleryHelper {
         if (activity != null) cameraActivityRef = new WeakReference<>(activity);
         log("camera opened");
         watchCameraContainer();
-        ensureGalleryButton(30);
+        if (galleryUploadEnabled()) {
+            ensureGalleryButton(30);
+        } else {
+            refreshGalleryButtonState();
+        }
         MAIN.removeCallbacks(VISIBILITY_TICK);
         MAIN.postDelayed(VISIBILITY_TICK, 400);
     }
@@ -180,13 +223,20 @@ public final class InstantsGalleryHelper {
                     log("camera preview visible=" + visible);
                 }
                 if (visible) {
-                    if (!sOverlayShown && (sPendingBitmap != null || sPendingVideoThumb != null)) {
+                    if (!sOverlayShown && hasPendingVisual()) {
                         log("tick re-showing overlay");
                         showPreviewOverlay();
                     }
+                    if (galleryUploadEnabled() && button == null) {
+                        ensureGalleryButton(1);
+                    } else if (button != null
+                            && ((galleryUploadEnabled() && button.getVisibility() != View.VISIBLE)
+                            || (!galleryUploadEnabled() && button.getVisibility() == View.VISIBLE))) {
+                        refreshGalleryButtonState();
+                    }
                 } else {
-                    if (sOverlayShown) log("tick hiding overlay");
-                    removePreviewOverlay();
+                    if (sOverlayShown) log("tick hiding root chrome");
+                    removeRootOverlays();
                 }
             }
             if (cameraOpen) MAIN.postDelayed(this, 350);
@@ -203,12 +253,14 @@ public final class InstantsGalleryHelper {
             cameraOpen = false;
 
             sVideoProcessing = false;
+            sPendingFromCamera = false;
             sPendingBitmap = null;
             videoFile = sPendingVideoFile;
             videoSource = sPendingVideoSource;
             sPendingVideoFile = null;
             sPendingVideoThumb = null;
             sPendingVideoSource = null;
+            sActivePreviewVideoSource = null;
             sArmedSession = -1;
             sArmedPickId = -1;
         }
@@ -239,21 +291,15 @@ public final class InstantsGalleryHelper {
         container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
-
-                if (cameraOpen && (sPendingBitmap != null || sPendingVideoThumb != null)) {
-                    MAIN.post(() -> {
-                        if (cameraOpen && !sOverlayShown
-                                && (sPendingBitmap != null || sPendingVideoThumb != null)) {
-                            showPreviewOverlay();
-                        }
-                    });
+                if (cameraOpen && !sOverlayShown && hasPendingVisual()) {
+                    showPreviewOverlay();
                 }
             }
 
             @Override
             public void onViewDetachedFromWindow(View v) {
                 log("camera container detached");
-                removePreviewOverlay();
+                removeRootOverlays();
             }
         });
         watchedContainer = new WeakReference<>(container);
@@ -283,11 +329,11 @@ public final class InstantsGalleryHelper {
                 return;
             }
 
+            if (!galleryUploadEnabled()) return;
+
             ImageButton gallery = new ImageButton(activity);
             gallery.setId(BUTTON_ID);
-            int descId = resolveId("piko_instants_gallery_desc", "string");
-            gallery.setContentDescription(descId != 0
-                    ? activity.getString(descId) : "Open gallery");
+            gallery.setContentDescription(extStr("piko_instants_gallery_desc", "Open gallery"));
             int icon = resolveId("piko_instants_gallery_icon", "drawable");
             gallery.setImageResource(icon != 0 ? icon : android.R.drawable.ic_menu_gallery);
             gallery.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
@@ -333,7 +379,14 @@ public final class InstantsGalleryHelper {
         MAIN.post(() -> {
             ImageButton b = button;
             if (b == null) return;
-            boolean enabled = galleryUploadEnabled() && !sVideoProcessing;
+            boolean galleryEnabled = galleryUploadEnabled();
+            if (!galleryEnabled) {
+                b.setVisibility(View.GONE);
+                b.setEnabled(false);
+                return;
+            }
+            b.setVisibility(View.VISIBLE);
+            boolean enabled = !sVideoProcessing;
             b.setEnabled(enabled);
             b.setAlpha(enabled ? 1f : 0.4f);
         });
@@ -399,13 +452,16 @@ public final class InstantsGalleryHelper {
     }
 
     private static final String PREVIEW_TAG = "melo_instants_preview";
+    private static final String CONTAINER_PREVIEW_TAG = "melo_instants_container_preview";
 
     private static void clearPendingPick() {
         synchronized (InstantsGalleryHelper.class) {
             sPickId++;
             sAttemptId++;
             sVideoProcessing = false;
+            sPendingFromCamera = false;
             sPendingBitmap = null;
+            sActivePreviewVideoSource = null;
             sArmedSession = -1;
             sArmedPickId = -1;
         }
@@ -471,12 +527,11 @@ public final class InstantsGalleryHelper {
         Activity activity = cameraActivity();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Bitmap pending = sPendingBitmap != null ? sPendingBitmap : sPendingVideoThumb;
-        if (pending == null) return;
+        boolean processing = sVideoProcessing;
+        if (pending == null && !processing) return;
         View content = activity.findViewById(android.R.id.content);
         if (!(content instanceof FrameLayout)) return;
         FrameLayout root = (FrameLayout) content;
-
-        removePreviewOverlay();
 
         View containerView = viewfinderContainer(root);
         if (!(containerView instanceof ViewGroup)) {
@@ -485,35 +540,88 @@ public final class InstantsGalleryHelper {
         }
         ViewGroup container = (ViewGroup) containerView;
 
-        int[] cut = cutoutInContainer(container);
-        ImageView preview = new ImageView(activity);
-        preview.setTag(PREVIEW_TAG);
-        preview.setImageBitmap(pending);
-        preview.setBackgroundColor(0xFF000000);
-        if (cut != null) {
-            preview.setScaleType(ImageView.ScaleType.MATRIX);
-            applyFramingMatrix(preview, pending.getWidth(), pending.getHeight(), cut);
-        } else {
-            preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        }
+        // Clear root/container chrome first; keep CONTAINER_PREVIEW_TAG intact so returning from Archive doesn't flash camera.
+        removeTagged(root, PREVIEW_TAG);
+        removeTagged(container, PREVIEW_TAG);
 
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        int insertAt = container.getChildCount();
-        for (int i = 0; i < container.getChildCount(); i++) {
-            String name = container.getResources().getResourceEntryName(container.getChildAt(i).getId());
-            if ("camera_view".equals(name) || "focus_view".equals(name)) insertAt = i + 1;
+        int[] cut = cutoutInContainer(container);
+        ImageView preview = null;
+        if (pending == null) {
+            releaseVideoPreview();
+            removeTagged(container, CONTAINER_PREVIEW_TAG);
+            sActivePreviewVideoSource = null;
+            sPreviewView = null;
+            sCutoutRect = cut;
+        } else {
+            ImageView existingPreview = findContainerPreviewImage(container);
+            boolean sameBitmap = existingPreview != null
+                    && existingPreview.getDrawable() instanceof BitmapDrawable
+                    && ((BitmapDrawable) existingPreview.getDrawable()).getBitmap() == pending;
+            boolean sameVideo = sPendingBitmap == null
+                    && sameBitmap
+                    && sPendingVideoSource != null
+                    && sPendingVideoSource.equals(sActivePreviewVideoSource)
+                    && sPreviewPlayer != null;
+
+            if (sPendingBitmap != null && sameBitmap) {
+                releaseVideoPreview();
+                removeNonImageContainerTagged(container);
+                sActivePreviewVideoSource = null;
+                preview = existingPreview;
+                if (cut != null) {
+                    preview.setScaleType(ImageView.ScaleType.MATRIX);
+                    applyFramingMatrix(preview, pending.getWidth(), pending.getHeight(), cut);
+                } else {
+                    preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                }
+            } else if (sameVideo) {
+                preview = existingPreview;
+                try {
+                    if (!sPreviewPlayer.isPlaying()) sPreviewPlayer.start();
+                } catch (Throwable ignored) {
+                }
+            } else {
+                releaseVideoPreview();
+                removeTagged(container, CONTAINER_PREVIEW_TAG);
+                sActivePreviewVideoSource = null;
+
+                preview = new ImageView(activity);
+                preview.setTag(CONTAINER_PREVIEW_TAG);
+                preview.setImageBitmap(pending);
+                preview.setBackgroundColor(0xFF000000);
+                if (cut != null) {
+                    preview.setScaleType(ImageView.ScaleType.MATRIX);
+                    applyFramingMatrix(preview, pending.getWidth(), pending.getHeight(), cut);
+                } else {
+                    preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                }
+
+                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                int insertAt = container.getChildCount();
+                for (int i = 0; i < container.getChildCount(); i++) {
+                    String name = container.getResources().getResourceEntryName(container.getChildAt(i).getId());
+                    if ("camera_view".equals(name) || "focus_view".equals(name)) insertAt = i + 1;
+                }
+                int idx = Math.min(insertAt, container.getChildCount());
+                container.addView(preview, idx, params);
+                log("preview overlay added to the camera container (behind the cutout)");
+
+                if (sPendingBitmap == null && cut != null && sPendingVideoSource != null) {
+                    addLiveVideoPreview(activity, container, idx + 1, cut, sPendingVideoSource);
+                    sActivePreviewVideoSource = sPendingVideoSource;
+                }
+            }
         }
-        container.addView(preview, Math.min(insertAt, container.getChildCount()), params);
         sOverlayShown = true;
-        log("preview overlay added to the camera container (behind the cutout)");
 
         int[] rootPos = new int[2];
         root.getLocationInWindow(rootPos);
         addCaptureRowClosers(activity, root, container, rootPos);
+        addCancelPill(activity, root, container, cut, rootPos);
 
-        // Block the shutter while a picked video is converting.
-        if (sVideoProcessing) {
+        // Block the shutter and show preparing indicator while a picked video is preparing/converting.
+        if (processing) {
             int blockSize = dp(activity, 92);
             View shutterBlock = new View(activity);
             shutterBlock.setTag(PREVIEW_TAG);
@@ -523,14 +631,11 @@ public final class InstantsGalleryHelper {
             blp.leftMargin = root.getWidth() / 2 - blockSize / 2;
             blp.topMargin = root.getHeight() - dp(activity, 166) - blockSize / 2;
             root.addView(shutterBlock, blp);
+
+            addVideoLoadingPill(activity, root, container, cut, rootPos);
         }
 
-        if (sPendingBitmap == null && cut != null && sPendingVideoSource != null) {
-            addLiveVideoPreview(activity, container, insertAt + 1, cut, sPendingVideoSource);
-        }
-
-        if (cut != null && sPendingBitmap != null) {
-
+        if (cut != null && sPendingBitmap != null && preview != null) {
             sPreviewView = preview;
             sCutoutRect = cut;
             android.graphics.Rect cont = new android.graphics.Rect();
@@ -544,6 +649,140 @@ public final class InstantsGalleryHelper {
                 root.addView(touch, touchParams);
             }
         }
+        if (cut == null && (pending != null || processing)) {
+            container.post(() -> {
+                if (cameraOpen && hasPendingVisual() && cutoutInContainer(container) != null) {
+                    showPreviewOverlay();
+                }
+            });
+        }
+    }
+
+    private static ImageView findContainerPreviewImage(ViewGroup container) {
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (CONTAINER_PREVIEW_TAG.equals(child.getTag()) && child instanceof ImageView) {
+                return (ImageView) child;
+            }
+        }
+        return null;
+    }
+
+    private static void removeNonImageContainerTagged(ViewGroup container) {
+        for (int i = container.getChildCount() - 1; i >= 0; i--) {
+            View child = container.getChildAt(i);
+            if (CONTAINER_PREVIEW_TAG.equals(child.getTag()) && !(child instanceof ImageView)) {
+                container.removeViewAt(i);
+            }
+        }
+    }
+
+    private static void addCancelPill(Activity activity, FrameLayout root, ViewGroup container,
+                                      int[] cut, int[] rootPos) {
+        int size = dp(activity, 42);
+        int shutterTop = root.getHeight() - dp(activity, 166) - dp(activity, 46);
+        int topMargin = shutterTop - size - dp(activity, 12);
+        android.graphics.Rect cont = new android.graphics.Rect();
+        if (cut != null && container.getGlobalVisibleRect(cont)) {
+            int viewfinderBottom = (cont.top - rootPos[1]) + cut[1] + cut[2];
+            int gap = shutterTop - viewfinderBottom;
+            int centered = viewfinderBottom + Math.max(dp(activity, 6), (gap - size) / 2);
+            topMargin = Math.max(dp(activity, 64), Math.min(shutterTop - size - dp(activity, 6), centered));
+        }
+
+        ImageButton cancel = new ImageButton(activity);
+        cancel.setTag(PREVIEW_TAG);
+        cancel.setContentDescription(extStr("piko_instants_cancel", "Cancel"));
+        int cancelIcon = resolveId("piko_instants_cancel_icon", "drawable");
+        cancel.setImageResource(cancelIcon != 0 ? cancelIcon : android.R.drawable.ic_menu_close_clear_cancel);
+        cancel.setColorFilter(Color.WHITE);
+        cancel.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        cancel.setPadding(dp(activity, 11), dp(activity, 11), dp(activity, 11), dp(activity, 11));
+
+        android.graphics.drawable.ShapeDrawable bg = new android.graphics.drawable.ShapeDrawable(
+                new android.graphics.drawable.shapes.OvalShape());
+        bg.getPaint().setColor(0xFF1E1F22);
+        android.graphics.drawable.ShapeDrawable mask = new android.graphics.drawable.ShapeDrawable(
+                new android.graphics.drawable.shapes.OvalShape());
+        mask.getPaint().setColor(Color.WHITE);
+        cancel.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF), bg, mask));
+        cancel.setOnClickListener(v -> clearPendingPick());
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+        lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        lp.topMargin = topMargin;
+        root.addView(cancel, lp);
+    }
+
+    private static void addVideoLoadingPill(Activity activity, FrameLayout root, ViewGroup container,
+                                            int[] cut, int[] rootPos) {
+        // Darken the viewfinder behind IG's squircle cutout while keeping it transparent above.
+        View scrim = new View(activity);
+        scrim.setTag(PREVIEW_TAG);
+        scrim.setBackgroundColor(0x66000000);
+        int insertAt = 0;
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (CONTAINER_PREVIEW_TAG.equals(child.getTag())) {
+                insertAt = i + 1;
+                continue;
+            }
+            if (child.getId() != View.NO_ID) {
+                try {
+                    String name = container.getResources().getResourceEntryName(child.getId());
+                    if ("camera_view".equals(name) || "focus_view".equals(name)) {
+                        insertAt = Math.max(insertAt, i + 1);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        container.addView(scrim, Math.min(insertAt, container.getChildCount()),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout overlay = new LinearLayout(activity);
+        overlay.setTag(PREVIEW_TAG);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        ProgressBar spinner = new ProgressBar(activity, null, android.R.attr.progressBarStyle);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 36));
+        overlay.addView(spinner, spinLp);
+
+        TextView label = new TextView(activity);
+        label.setText(extStr("piko_instants_video_preparing", "Preparing video…"));
+        label.setTextColor(0xE6FFFFFF);
+        label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setShadowLayer(dp(activity, 3), 0f, dp(activity, 1), 0xAA000000);
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textLp.topMargin = dp(activity, 8);
+        overlay.addView(label, textLp);
+
+        overlay.measure(
+                View.MeasureSpec.makeMeasureSpec(root.getWidth(), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(root.getHeight(), View.MeasureSpec.AT_MOST));
+        int pw = overlay.getMeasuredWidth();
+        int ph = overlay.getMeasuredHeight();
+
+        int centerX = root.getWidth() / 2;
+        int centerY = root.getHeight() / 2;
+        android.graphics.Rect cont = new android.graphics.Rect();
+        if (cut != null && container.getGlobalVisibleRect(cont)) {
+            centerX = (cont.left - rootPos[0]) + cut[0] + cut[2] / 2;
+            centerY = (cont.top - rootPos[1]) + cut[1] + cut[2] / 2;
+        }
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = centerX - pw / 2;
+        lp.topMargin = centerY - ph / 2;
+        root.addView(overlay, lp);
     }
 
     private static void addLiveVideoPreview(Activity activity, ViewGroup container, int insertAt,
@@ -564,7 +803,7 @@ public final class InstantsGalleryHelper {
             matrix.postTranslate(side * (1f - fx) / 2f, side * (1f - fy) / 2f);
 
             android.view.TextureView texture = new android.view.TextureView(activity);
-            texture.setTag(PREVIEW_TAG);
+            texture.setTag(CONTAINER_PREVIEW_TAG);
             texture.setTransform(matrix);
             texture.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
                 @Override
@@ -603,6 +842,8 @@ public final class InstantsGalleryHelper {
 
                 @Override
                 public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture surface) {
+                    sActivePreviewVideoSource = null;
+                    releaseVideoPreview();
                     return true;
                 }
 
@@ -617,6 +858,17 @@ public final class InstantsGalleryHelper {
             sPreviewTexture = texture;
         } catch (Throwable t) {
             log("live video preview add failed", t);
+        }
+    }
+
+    // Pauses the preview player without releasing its surface.
+    private static void pauseVideoPreview() {
+        android.media.MediaPlayer player = sPreviewPlayer;
+        if (player != null) {
+            try {
+                if (player.isPlaying()) player.pause();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -748,19 +1000,21 @@ public final class InstantsGalleryHelper {
         touch.setOnTouchListener(new View.OnTouchListener() {
             private float lastX, lastY;
             private boolean dragging;
+            private boolean multiTouchUsed;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                taps.onTouchEvent(event);
                 pinch.onTouchEvent(event);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         lastX = event.getX();
                         lastY = event.getY();
                         dragging = true;
+                        multiTouchUsed = false;
                         break;
                     case MotionEvent.ACTION_POINTER_DOWN:
                         dragging = false;
+                        multiTouchUsed = true;
                         break;
                     case MotionEvent.ACTION_MOVE:
                         if (dragging && event.getPointerCount() == 1 && !pinch.isInProgress()) {
@@ -789,6 +1043,9 @@ public final class InstantsGalleryHelper {
                     default:
                         break;
                 }
+                if (!multiTouchUsed && !pinch.isInProgress()) {
+                    taps.onTouchEvent(event);
+                }
                 return true;
             }
         });
@@ -801,24 +1058,43 @@ public final class InstantsGalleryHelper {
         }
     }
 
+    // Removes root chrome while preserving the container surface across page transitions (e.g. Archive).
+    private static void removeRootOverlays() {
+        sOverlayShown = false;
+        pauseVideoPreview();
+        Activity activity = cameraActivity();
+        if (activity == null) return;
+        View content = activity.findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) return;
+        ViewGroup root = (ViewGroup) content;
+        removeTagged(root, PREVIEW_TAG);
+        View container = viewfinderContainer(root);
+        if (container instanceof ViewGroup) removeTagged((ViewGroup) container, PREVIEW_TAG);
+    }
+
     private static void removePreviewOverlay() {
         sOverlayShown = false;
+        sActivePreviewVideoSource = null;
         releaseVideoPreview();
         Activity activity = cameraActivity();
         if (activity == null) return;
         View content = activity.findViewById(android.R.id.content);
         if (!(content instanceof ViewGroup)) return;
         ViewGroup root = (ViewGroup) content;
-        removeTagged(root);
+        removeTagged(root, PREVIEW_TAG);
         View container = viewfinderContainer(root);
-        if (container instanceof ViewGroup) removeTagged((ViewGroup) container);
+        if (container instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) container;
+            removeTagged(vg, PREVIEW_TAG);
+            removeTagged(vg, CONTAINER_PREVIEW_TAG);
+        }
         sPreviewView = null;
     }
 
-    private static void removeTagged(ViewGroup parent) {
+    private static void removeTagged(ViewGroup parent, String tag) {
         for (int i = parent.getChildCount() - 1; i >= 0; i--) {
             View child = parent.getChildAt(i);
-            if (PREVIEW_TAG.equals(child.getTag())) parent.removeViewAt(i);
+            if (tag.equals(child.getTag())) parent.removeViewAt(i);
         }
     }
 
@@ -902,6 +1178,7 @@ public final class InstantsGalleryHelper {
                     sPendingVideoFile = null;
                     sPendingVideoSource = null;
                     sPendingVideoThumb = null;
+                    sPendingFromCamera = false;
                     sPendingBitmap = bitmap;
 
                     sPickId++;
@@ -971,6 +1248,20 @@ public final class InstantsGalleryHelper {
                 showTooLongToast(context, maxDuration, session, attemptId);
                 return;
             }
+
+            synchronized (InstantsGalleryHelper.class) {
+                if (!isCurrentAttempt(session, attemptId)) {
+                    log("stale picked video ignored");
+                    return;
+                }
+                // Keep any previous accepted selection intact while loading/converting this video.
+                sVideoProcessing = true;
+                processingStarted = true;
+            }
+            refreshGalleryButtonState();
+            MAIN.post(() -> {
+                if (isCurrentAttempt(session, attemptId)) showPreviewOverlay();
+            });
 
             File base = context.getExternalCacheDir() != null
                     ? context.getExternalCacheDir()
@@ -1047,21 +1338,6 @@ public final class InstantsGalleryHelper {
             String codec = probeCodec(out);
             boolean needsTranscode = !MediaFormat.MIMETYPE_VIDEO_AVC.equals(codec);
             if (needsTranscode) {
-                synchronized (InstantsGalleryHelper.class) {
-                    if (!isCurrentAttempt(session, attemptId)) {
-                        log("stale picked video ignored");
-                        return;
-                    }
-                    // Keep the previous accepted selection (and its framing)
-                    // untouched until this conversion succeeds.
-                    sVideoProcessing = true;
-                }
-                processingStarted = true;
-                refreshGalleryButtonState();
-                MAIN.post(() -> {
-                    if (isCurrentAttempt(session, attemptId)) showPreviewOverlay();
-                });
-
                 File converted = new File(dir, "picked_" + System.currentTimeMillis() + "_h264.mp4");
                 long rotated = parseLong(readRotation(out));
                 boolean ok = InstantsVideoTranscoder.transcode(out, converted, (int) rotated);
@@ -1081,17 +1357,6 @@ public final class InstantsGalleryHelper {
                 } else {
                     deletePickedFile(converted);
                     log("video conversion failed; pick ignored");
-                    synchronized (InstantsGalleryHelper.class) {
-                        if (isCurrentAttempt(session, attemptId)) {
-                            sVideoProcessing = false;
-                        }
-                    }
-                    refreshGalleryButtonState();
-                    MAIN.post(() -> {
-                        if (!isCurrentAttempt(session, attemptId)) return;
-                        removePreviewOverlay();
-                        showPreviewOverlay();
-                    });
                     showConvertFailedToast(context, session, attemptId);
                     return;
                 }
@@ -1107,6 +1372,7 @@ public final class InstantsGalleryHelper {
                 }
                 staleVideos[0] = sPendingVideoFile;
                 staleVideos[1] = sPendingVideoSource;
+                sPendingFromCamera = false;
                 sPendingBitmap = null;
                 sPendingVideoThumb = thumb;
                 sPendingVideoRotation = finalRotation;
@@ -1129,7 +1395,7 @@ public final class InstantsGalleryHelper {
             }
             MAIN.post(() -> {
                 if (!isAcceptedSelectionActive(session, acceptedPickId)) return;
-                if (needsTranscode) removePreviewOverlay();
+                sActivePreviewVideoSource = null;
                 showPreviewOverlay();
             });
             log("picked video " + width + "x" + height + " " + durationMs + "ms"
@@ -1137,24 +1403,28 @@ public final class InstantsGalleryHelper {
                     + " codec=" + codec);
         } catch (Throwable t) {
             log("video load failed", t);
+        } finally {
             if (!committed) {
+                deletePickedFile(out);
+                boolean cleared = false;
                 synchronized (InstantsGalleryHelper.class) {
-                    if (isCurrentAttempt(session, attemptId) && processingStarted) {
+                    if (processingStarted && isCurrentAttempt(session, attemptId)) {
                         sVideoProcessing = false;
+                        cleared = true;
                     }
                 }
-                refreshGalleryButtonState();
-                if (processingStarted && isCurrentAttempt(session, attemptId)) {
+                if (cleared) {
+                    refreshGalleryButtonState();
                     MAIN.post(() -> {
                         if (!isCurrentAttempt(session, attemptId)) return;
-                        removePreviewOverlay();
-                        showPreviewOverlay();
+                        if (hasPendingVisual()) {
+                            showPreviewOverlay();
+                        } else {
+                            removePreviewOverlay();
+                        }
                     });
                 }
             }
-        } finally {
-
-            if (!committed) deletePickedFile(out);
         }
     }
 
@@ -1172,8 +1442,7 @@ public final class InstantsGalleryHelper {
                                      final String fallback) {
         MAIN.post(() -> {
             try {
-                int id = resolveId(stringName, "string");
-                String message = id != 0 ? context.getString(id) : fallback;
+                String message = extStr(stringName, fallback);
                 android.widget.Toast.makeText(context.getApplicationContext(), message,
                         android.widget.Toast.LENGTH_LONG).show();
             } catch (Throwable t) {
@@ -1187,10 +1456,8 @@ public final class InstantsGalleryHelper {
         MAIN.post(() -> {
             if (!isCurrentAttempt(session, attemptId)) return;
             try {
-                int id = resolveId("piko_instants_video_convert_failed", "string");
-                String message = id != 0
-                        ? context.getString(id)
-                        : "Couldn't convert this video to a supported format. Pick another video.";
+                String message = extStr("piko_instants_video_convert_failed",
+                        "Couldn't convert this video to a supported format. Pick another video.");
                 android.widget.Toast.makeText(context.getApplicationContext(), message,
                         android.widget.Toast.LENGTH_LONG).show();
             } catch (Throwable t) {
@@ -1207,11 +1474,10 @@ public final class InstantsGalleryHelper {
         MAIN.post(() -> {
             if (!isCurrentAttempt(session, attemptId)) return;
             try {
-                int id = resolveId("piko_instants_video_too_long", "string");
-                String message = id != 0
-                        ? context.getString(id, limit)
-                        : "Video is longer than the " + limit
-                        + " second Instants limit. Your previous selection was kept.";
+                String message = extStrFmt("piko_instants_video_too_long",
+                        "Video is longer than the " + limit
+                                + " second Instants limit. Your previous selection was kept.",
+                        limit);
                 android.widget.Toast.makeText(context.getApplicationContext(), message,
                         android.widget.Toast.LENGTH_LONG).show();
             } catch (Throwable t) {
@@ -1419,22 +1685,56 @@ public final class InstantsGalleryHelper {
         log(message);
     }
 
+    public static synchronized Bitmap processCaptured(Bitmap original) {
+        if ((sPendingVideoFile != null && galleryUploadEnabled()
+                && sArmedSession == sCameraSession && sArmedPickId == sPickId && cameraOpen)
+                || sVideoProcessing) {
+            log("ignoring camera photo while video is pending/processing");
+            return null;
+        }
+        if (sPendingBitmap != null
+                && sArmedSession == sCameraSession && sArmedPickId == sPickId && cameraOpen
+                && (galleryUploadEnabled() || sPendingFromCamera)) {
+            return substituteCaptured(original);
+        }
+        if (confirmBeforeSendEnabled() && cameraOpen && original != null && !original.isRecycled()) {
+            sPendingFromCamera = true;
+            sPendingBitmap = original;
+            sPendingVideoThumb = null;
+            sPendingVideoFile = null;
+            sPendingVideoSource = null;
+            sActivePreviewVideoSource = null;
+            sFrameZoom = 1f;
+            sFramePanX = 0f;
+            sFramePanY = 0f;
+            sPickId++;
+            sArmedSession = sCameraSession;
+            sArmedPickId = sPickId;
+            log("camera photo held for confirmation");
+            MAIN.post(InstantsGalleryHelper::showPreviewOverlay);
+            return null;
+        }
+        return substituteCaptured(original);
+    }
+
     public static synchronized Bitmap substituteCaptured(Bitmap original) {
-        if (!galleryUploadEnabled() || sVideoProcessing) return original;
+        if ((!galleryUploadEnabled() && !sPendingFromCamera) || sVideoProcessing) return original;
         if (sArmedSession != sCameraSession || sArmedPickId != sPickId || !cameraOpen) {
             log("ignoring cleared or stale photo pick");
             return original;
         }
         Bitmap source = sPendingBitmap;
         if (source == null || source.isRecycled()) return original;
-        // Never publish an uncropped gallery image.
+        // Never publish an uncropped gallery/held image.
         Bitmap result = cropToFraming(source);
         sPickId++;
         sAttemptId++;
+        sPendingFromCamera = false;
         sPendingBitmap = null;
         sPendingVideoThumb = null;
         sPendingVideoFile = null;
         sPendingVideoSource = null;
+        sActivePreviewVideoSource = null;
         sArmedSession = -1;
         sArmedPickId = -1;
         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);

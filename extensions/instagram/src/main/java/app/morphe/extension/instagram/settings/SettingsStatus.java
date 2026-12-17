@@ -477,6 +477,7 @@ public class SettingsStatus {
         FLAGS.put(str("piko_pause_reels_watch_history"), SettingsStatus.pauseReelsWatchHistory);
         FLAGS.put(str("piko_instants_title"),SettingsStatus.instantsDownload || SettingsStatus.instantsGallery);
         FLAGS.put(str("piko_instants_gallery_upload"), SettingsStatus.instantsGallery);
+        FLAGS.put(str("piko_instants_confirm_before_send"), SettingsStatus.instantsGallery);
         FLAGS.put(str("piko_instants_allow_long_videos"), SettingsStatus.instantsGallery);
 
         FLAGS.put(str("piko_sanitize_share_links"),SettingsStatus.sanitizeShareLinks);

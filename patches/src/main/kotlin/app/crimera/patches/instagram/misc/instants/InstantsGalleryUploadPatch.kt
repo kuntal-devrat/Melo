@@ -113,7 +113,7 @@ internal object VideoRecordedFingerprint : Fingerprint(
 val instantsGalleryUploadPatch = patch(
     name = "Upload instants from gallery",
     description = "Lets you share images and videos from your gallery as Instants.",
-    default = false,
+    default = true,
 ) {
     dependsOn(sharedExtensionPatch)
     compatibleWith(COMPATIBILITY_INSTAGRAM)
@@ -149,11 +149,11 @@ val instantsGalleryUploadPatch = patch(
 
         copyResources(
             "instagram/settings",
-            ResourceGroup("drawable", "piko_instants_gallery_icon.xml"),
+            ResourceGroup("drawable", "piko_instants_gallery_icon.xml", "piko_instants_cancel_icon.xml"),
             ResourceGroup("anim", "melo_slide_up.xml", "melo_slide_down.xml"),
         )
 
-        // Photo publish: swap the captured bitmap for the picked image.
+        // Photo publish: swap in a staged image or hold a captured camera photo for confirmation.
         val captured = CapturedPhotoFingerprint.method
         val capturedInstructions = captured.implementation!!.instructions.toList()
         var castIndex = -1
@@ -172,8 +172,13 @@ val instantsGalleryUploadPatch = patch(
         captured.addInstructions(
             castIndex + 1,
             """
-            invoke-static { v$bitmapRegister }, $GALLERY_HELPER->substituteCaptured(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;
+            invoke-static/range { v$bitmapRegister .. v$bitmapRegister }, $GALLERY_HELPER->processCaptured(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;
             move-result-object v$bitmapRegister
+            if-nez v$bitmapRegister, :melo_continue
+            sget-object v$bitmapRegister, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
+            return-object v$bitmapRegister
+            :melo_continue
+            nop
             """.trimIndent(),
         )
 
