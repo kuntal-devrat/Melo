@@ -618,7 +618,6 @@
     <string name="piko_instants_gallery_desc">Open gallery</string>
     <string name="piko_instants_gallery_upload">Upload instants from gallery</string>
     <string name="piko_instants_gallery_upload_desc">Adds a gallery button to the Instants camera so you can pick a photo or video and post it as an instant</string>
-    <string name="piko_instants_video_processing">Preparing video…</string>
     <string name="piko_instants_video_too_long">Video is longer than the %1$s second Instants limit. Your previous selection was kept.</string>
     <string name="piko_instants_video_convert_failed">Couldn\'t convert this video to a supported format. Pick another video.</string>
     <string name="piko_instants_video_unusable">Couldn\'t read this video. Pick another video.</string>

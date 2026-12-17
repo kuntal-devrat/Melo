@@ -68,7 +68,10 @@ public final class InstantsGalleryHelper {
      * only commit its result and show its preview while both still match.
      */
     private static volatile int sCameraSession;
+    /** Identity of the currently accepted pending selection. */
     private static volatile int sPickId;
+    /** Identity of the newest picker attempt; stale workers are rejected by it. */
+    private static volatile int sAttemptId;
     /** Identity the currently armed pending media was committed under. */
     private static int sArmedSession = -1;
     private static int sArmedPickId = -1;
@@ -174,6 +177,7 @@ public final class InstantsGalleryHelper {
         synchronized (InstantsGalleryHelper.class) {
             sCameraSession++;
             sPickId++;
+            sAttemptId++;
             cameraOpen = true;
             sArmedSession = -1;
             sArmedPickId = -1;
@@ -241,6 +245,7 @@ public final class InstantsGalleryHelper {
         synchronized (InstantsGalleryHelper.class) {
             sCameraSession++;
             sPickId++;
+            sAttemptId++;
             cameraOpen = false;
             // A pick only belongs to its own camera session.
             sVideoProcessing = false;
@@ -487,6 +492,7 @@ public final class InstantsGalleryHelper {
     private static void clearPendingPick() {
         synchronized (InstantsGalleryHelper.class) {
             sPickId++;
+            sAttemptId++;
             sVideoProcessing = false;
             sPendingBitmap = null;
             sArmedSession = -1;
@@ -609,8 +615,8 @@ public final class InstantsGalleryHelper {
         root.getLocationInWindow(rootPos);
         addCaptureRowClosers(activity, root, container, rootPos);
 
-        // While a picked video is still being converted, show a loading state
-        // and block the shutter so nothing is captured mid-conversion.
+        // While a picked video is still being converted, keep the shutter
+        // blocked so nothing is captured mid-conversion.
         if (sVideoProcessing) {
             int blockSize = dp(activity, 92);
             View shutterBlock = new View(activity);
@@ -621,33 +627,6 @@ public final class InstantsGalleryHelper {
             blp.leftMargin = root.getWidth() / 2 - blockSize / 2;
             blp.topMargin = root.getHeight() - dp(activity, 166) - blockSize / 2;
             root.addView(shutterBlock, blp);
-            if (cut != null) {
-                android.graphics.Rect contRect = new android.graphics.Rect();
-                if (container.getGlobalVisibleRect(contRect)) {
-                    int cutCx = contRect.left - rootPos[0] + cut[0] + cut[2] / 2;
-                    int cutCy = contRect.top - rootPos[1] + cut[1] + cut[2] / 2;
-                    android.widget.ProgressBar spinner = new android.widget.ProgressBar(activity);
-                    spinner.setTag(PREVIEW_TAG);
-                    int spinnerSize = dp(activity, 48);
-                    FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(spinnerSize, spinnerSize);
-                    plp.leftMargin = cutCx - spinnerSize / 2;
-                    plp.topMargin = cutCy - spinnerSize / 2 - dp(activity, 12);
-                    root.addView(spinner, plp);
-                    android.widget.TextView label = new android.widget.TextView(activity);
-                    label.setTag(PREVIEW_TAG);
-                    int labelId = resolveId("piko_instants_video_processing", "string");
-                    label.setText(labelId != 0
-                            ? activity.getString(labelId) : "Preparing video\u2026");
-                    label.setTextColor(0xFFFFFFFF);
-                    label.setTextSize(14);
-                    FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    tlp.leftMargin = Math.max(0, cutCx - dp(activity, 70));
-                    tlp.topMargin = cutCy + dp(activity, 28);
-                    root.addView(label, tlp);
-
-                }
-            }
         }
 
         // A picked video plays live in a loop over the thumbnail.
@@ -1019,13 +998,15 @@ public final class InstantsGalleryHelper {
             return;
         }
         final int session = sCameraSession;
-        final int pickId = ++sPickId;
+        // A new attempt does not touch the accepted selection until it succeeds,
+        // so a rejected replacement leaves the previous pick armed.
+        final int attemptId = ++sAttemptId;
         new Thread(() -> {
             try {
-                if (!isCurrentPick(session, pickId)) return;
+                if (!isCurrentAttempt(session, attemptId)) return;
                 String type = context.getContentResolver().getType(uri);
                 if (type != null && type.startsWith("video/")) {
-                    loadVideo(context, uri, session, pickId);
+                    loadVideo(context, uri, session, attemptId);
                     return;
                 }
                 Bitmap bitmap = decodeImage(context, uri);
@@ -1035,7 +1016,7 @@ public final class InstantsGalleryHelper {
                 }
                 final File[] replacedVideos = new File[2];
                 synchronized (InstantsGalleryHelper.class) {
-                    if (!isCurrentPick(session, pickId)) {
+                    if (!isCurrentAttempt(session, attemptId)) {
                         log("stale picked image ignored");
                         return;
                     }
@@ -1045,8 +1026,10 @@ public final class InstantsGalleryHelper {
                     sPendingVideoSource = null;
                     sPendingVideoThumb = null;
                     sPendingBitmap = bitmap;
+                    // Accepted replacement: new accepted identity, now armed.
+                    sPickId++;
                     sArmedSession = session;
-                    sArmedPickId = pickId;
+                    sArmedPickId = sPickId;
                 }
                 deletePickedFile(replacedVideos[0]);
                 if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
@@ -1056,7 +1039,7 @@ public final class InstantsGalleryHelper {
                 // Only an accepted new photo starts unframed; a rejected
                 // pick or a re-shown preview keeps the current framing.
                 MAIN.post(() -> {
-                    if (!isCurrentPick(session, pickId)) return;
+                    if (!isCurrentAttempt(session, attemptId)) return;
                     resetFraming();
                     showPreviewOverlay();
                 });
@@ -1066,9 +1049,9 @@ public final class InstantsGalleryHelper {
         }, "MeloInstantsPick").start();
     }
 
-    /** Whether an in-flight pick still belongs to the open camera and is newest. */
-    private static boolean isCurrentPick(int session, int pickId) {
-        return cameraOpen && sCameraSession == session && sPickId == pickId;
+    /** Whether an in-flight pick attempt still belongs to the open camera and is newest. */
+    private static boolean isCurrentAttempt(int session, int attemptId) {
+        return cameraOpen && sCameraSession == session && sAttemptId == attemptId;
     }
 
     /** Longest side a picked image is decoded to (aspect kept). */
@@ -1096,9 +1079,12 @@ public final class InstantsGalleryHelper {
         }
     }
 
-    private static void loadVideo(Context context, Uri uri, int session, int pickId) {
+    private static void loadVideo(Context context, Uri uri, int session, int attemptId) {
         File out = null;
         boolean committed = false;
+        // True once this attempt was accepted as the replacement selection;
+        // failures before that leave the previous accepted pick untouched.
+        boolean accepted = false;
         try {
             long maxDuration = maxVideoDurationMs();
             // Check duration before copying anything into the cache, so an
@@ -1109,7 +1095,7 @@ public final class InstantsGalleryHelper {
                 showTooLongToast(context, maxDuration);
                 return;
             }
-            if (!isCurrentPick(session, pickId)) {
+            if (!isCurrentAttempt(session, attemptId)) {
                 log("stale picked video ignored");
                 return;
             }
@@ -1134,7 +1120,7 @@ public final class InstantsGalleryHelper {
                 while ((read = in.read(buffer)) != -1) {
                     // Stop copying once the pick was cleared, replaced or the
                     // camera closed, and cap what a provider can write.
-                    if (!isCurrentPick(session, pickId)) {
+                    if (!isCurrentAttempt(session, attemptId)) {
                         log("copy aborted: pick no longer current");
                         return;
                     }
@@ -1147,7 +1133,7 @@ public final class InstantsGalleryHelper {
                     os.write(buffer, 0, read);
                 }
             }
-            if (!isCurrentPick(session, pickId)) {
+            if (!isCurrentAttempt(session, attemptId)) {
                 log("copy aborted: pick no longer current");
                 return;
             }
@@ -1180,7 +1166,7 @@ public final class InstantsGalleryHelper {
                 showTooLongToast(context, maxDuration);
                 return;
             }
-            if (!isCurrentPick(session, pickId)) {
+            if (!isCurrentAttempt(session, attemptId)) {
                 log("stale picked video ignored");
                 return;
             }
@@ -1202,7 +1188,7 @@ public final class InstantsGalleryHelper {
                 // active (the shutter is blocked, no pending file is usable).
                 final File[] replacedVideos = new File[2];
                 synchronized (InstantsGalleryHelper.class) {
-                    if (!isCurrentPick(session, pickId)) {
+                    if (!isCurrentAttempt(session, attemptId)) {
                         log("stale picked video ignored");
                         return;
                     }
@@ -1212,17 +1198,21 @@ public final class InstantsGalleryHelper {
                     sPendingVideoSource = null;
                     sPendingBitmap = null;
                     sPendingVideoThumb = thumb;
+                    // Accepted replacement: previous armed pick is replaced and
+                    // stays unusable until conversion finishes.
+                    sPickId++;
                     sArmedSession = -1;
                     sArmedPickId = -1;
                     sVideoProcessing = true;
                 }
+                accepted = true;
                 refreshGalleryButtonState();
                 deletePickedFile(replacedVideos[0]);
                 if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
                     deletePickedFile(replacedVideos[1]);
                 }
                 MAIN.post(() -> {
-                    if (isCurrentPick(session, pickId)) showPreviewOverlay();
+                    if (isCurrentAttempt(session, attemptId)) showPreviewOverlay();
                 });
 
                 File converted = new File(dir, "picked_" + System.currentTimeMillis() + "_h264.mp4");
@@ -1247,14 +1237,14 @@ public final class InstantsGalleryHelper {
                     deletePickedFile(converted);
                     log("video conversion failed; pick ignored");
                     synchronized (InstantsGalleryHelper.class) {
-                        if (isCurrentPick(session, pickId)) {
+                        if (isCurrentAttempt(session, attemptId) && accepted) {
                             sVideoProcessing = false;
                             sArmedSession = -1;
                             sArmedPickId = -1;
                         }
                     }
                     refreshGalleryButtonState();
-                    if (isCurrentPick(session, pickId)) {
+                    if (isCurrentAttempt(session, attemptId) && accepted) {
                         discardPendingVideoFiles();
                         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
                     }
@@ -1267,7 +1257,7 @@ public final class InstantsGalleryHelper {
             final String finalRotation = readRotation(out);
             final File[] staleVideos = new File[2];
             synchronized (InstantsGalleryHelper.class) {
-                if (!isCurrentPick(session, pickId)) {
+                if (!isCurrentAttempt(session, attemptId)) {
                     log("stale picked video ignored before commit");
                     return;
                 }
@@ -1281,8 +1271,13 @@ public final class InstantsGalleryHelper {
                 sPendingVideoFile = out;
                 sPendingVideoSource = out;
                 sVideoProcessing = false;
+                if (!needsTranscode) {
+                    // Direct (already H.264) acceptance happens at this commit.
+                    sPickId++;
+                }
                 sArmedSession = session;
-                sArmedPickId = pickId;
+                sArmedPickId = sPickId;
+                accepted = true;
                 committed = true;
             }
             refreshGalleryButtonState();
@@ -1292,7 +1287,7 @@ public final class InstantsGalleryHelper {
                 deletePickedFile(staleVideos[1]);
             }
             MAIN.post(() -> {
-                if (!isCurrentPick(session, pickId)) return;
+                if (!isCurrentAttempt(session, attemptId)) return;
                 if (needsTranscode) removePreviewOverlay();
                 showPreviewOverlay();
             });
@@ -1302,14 +1297,14 @@ public final class InstantsGalleryHelper {
         } catch (Throwable t) {
             log("video load failed", t);
             synchronized (InstantsGalleryHelper.class) {
-                if (isCurrentPick(session, pickId)) {
+                if (isCurrentAttempt(session, attemptId) && accepted) {
                     sVideoProcessing = false;
                     sArmedSession = -1;
                     sArmedPickId = -1;
                 }
             }
             refreshGalleryButtonState();
-            if (isCurrentPick(session, pickId)) {
+            if (isCurrentAttempt(session, attemptId) && accepted) {
                 discardPendingVideoFiles();
                 MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
             }
@@ -1496,6 +1491,7 @@ public final class InstantsGalleryHelper {
         // The replacement file's ownership transfers to the app pipeline on
         // return; only the pending references are dropped here.
         sPickId++;
+        sAttemptId++;
         sPendingVideoFile = null;
         sPendingVideoThumb = null;
         sPendingVideoSource = null;
@@ -1613,6 +1609,7 @@ public final class InstantsGalleryHelper {
         if (source == null || source.isRecycled()) return original;
         Bitmap result = cropToFraming(source);
         sPickId++;
+        sAttemptId++;
         sPendingBitmap = null;
         sPendingVideoThumb = null;
         sPendingVideoFile = null;
