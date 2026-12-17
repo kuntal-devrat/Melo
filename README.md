@@ -26,10 +26,10 @@ Instagram patches for [Morphe](https://morphe.software), built on [Piko](https:/
 
 Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.com/kuntal-devrat/Melo/releases).
 
-## Included Patches (84)
+## Included Patches (86)
 
 > [!WARNING]
-> **Account safety note:** Most visual, navigation, and privacy patches run strictly on-device. However, **`Custom color for Notes text & bubble`** sends non-standard custom hex colors to Instagram's servers when posting a Note, which carries a higher risk of server-side flags or account restrictions. Enable and use custom Note colors at your own risk (testing on a secondary account first is recommended).
+> **Account safety note:** Most visual, navigation, and privacy patches run strictly on-device. However, **`Custom color for Notes text & bubble`** (custom hex Note colors) and **`Allow long Instants`** (videos longer than 6.5s inside **`Upload instants from gallery`**) send non-standard data to Instagram's servers, which carries a higher risk of server-side checks or account restrictions. Both require explicit risk confirmation in Melo Settings and are best tested on a secondary account first.
 
 | Patch | Description | Default | Source |
 | :--- | :--- | :--- | :--- |
@@ -45,7 +45,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Custom sharing domain` | Rewrites share domains for posts, reels, and stories | On | Piko |
 | `Customise story ring size` | Customizes story ring dimensions | On | Piko |
 | `Customise story timestamp` | Customizes story timestamp display | On | Piko |
-| `Customize navigation bar` | Reorders or hides tabs in the bottom navigation bar | On | Piko |
+| `Customize navigation bar` | Reorders or hides tabs in the bottom navigation bar and optionally adds a Saved shortcut | On | Piko + Melo |
 | `Disable Play Store updates` | Sets manifest `versionCode` to max int to block Play Store overwrites | On | Piko |
 | `Disable Reels scrolling` | Disables endless vertical scrolling in Reels | On | Piko |
 | `Disable ads` | Hides sponsored ads | On | Piko |
@@ -71,7 +71,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Fix story position` | Removes doubled top status-bar offset in modal stories | On | [SaintMusa](https://github.com/SaintMusa) ([piko#2438](https://github.com/crimera/piko/pull/2438)) |
 | `Focus Lock` | Locks Reels/Explore blocking for a selected duration | On | Piko |
 | `Friendship status indicator` | Shows follow-back indicators on profiles and lists | On | Piko |
-| `Glass navigation bar` | Replaces the bottom tab bar with an iOS 26 Liquid Glass pill (live blur, edge refraction, glide gestures, header blur, 120 FPS ambient glass comments & share sheets, and solid/legacy device fallback; toggle off by default in Appearance) | On | [southstar21](https://github.com/southstar21dev/southstar21-patches) + [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) + Melo |
+| `Glass navigation bar` | Replaces the bottom tab bar with an iOS 26 Liquid Glass pill (live blur, edge refraction, glide gestures, header blur, experimental Story/DM/Search/header/dialog glass & ambient glow, 120 FPS glass comments & share sheets, and solid/legacy fallback; toggle off by default in Appearance) | On | [southstar21](https://github.com/southstar21dev/southstar21-patches) + [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) + Melo |
 | `Hidden chats` | Moves selected DM threads into a separate inbox | On | Piko |
 | `Hide Reels comment bar` | Hides the comment bar at the bottom of Reels | On | Piko |
 | `Hide Reels follow button` | Hides the follow button on Reels | On | Piko |
@@ -97,6 +97,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Mark chat as read manually` | Adds a manual mark-as-read action in DMs | On | Piko |
 | `More options on post` | Adds extra copy/inspect actions on posts | On | Piko |
 | `More options on profile` | Adds extra copy/download actions on profiles | On | Piko |
+| `No menu on a long press` | Prevents holding a reel from opening Instagram's long-press menu while keeping 2x edge hold and the three-dot menu working (toggle off by default in Reels) | On | [HushGram](https://github.com/SysAdminDoc/HushGram) |
 | `Open links externally` | Opens links in the default system browser | On | Piko |
 | `Pause Reels watch history` | Stops reporting Reels watch time | On | Piko |
 | `Recommended flags` | Curated MobileConfig flag presets | On | Piko |
@@ -111,8 +112,9 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Send keyboard GIFs` | Sends GIFs from system keyboards directly in DMs | On | Piko |
 | `Swipe through a chat's photos and posts` | Lets you swipe between a chat's photos and shared posts without backing out to the thread | On | [HushGram](https://github.com/SysAdminDoc/HushGram) + Melo |
 | `Swipe through a chat's reels` | Lets you swipe continuously through reels shared inside a DM thread (toggle off by default in Direct Messages) | On | [HushGram](https://github.com/SysAdminDoc/HushGram) + Melo |
-| `Theme` | Material You and AMOLED theming | On | Piko |
+| `Theme` | Material You dynamic seed color picker (light/dark seeds + white light-mode background) and AMOLED theming | On | Piko + Melo |
 | `Unlock developer options` | Unlocks Instagram Developer Options via long-press on the home icon | On | Piko |
+| `Upload instants from gallery` | Picks photos or videos from gallery in the Instants camera with pinch/pan framing, H.264 transcoding, Cancel/Confirm controls, and optional long videos (toggles off by default in Instants) | On | [@vippium](https://github.com/vippium) ([Melo#9](https://github.com/kuntal-devrat/Melo/pull/9)) + Melo |
 | `View DMs anonymously` | Prevents sending read receipts in DMs | On | Piko |
 | `View live anonymously` | Prevents joining viewer lists in Livestreams | On | Piko |
 | `View stories anonymously` | Prevents appearing in story viewer lists | On | Piko |
