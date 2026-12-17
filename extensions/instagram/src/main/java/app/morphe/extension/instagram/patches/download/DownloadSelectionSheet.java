@@ -42,6 +42,7 @@ import java.util.Set;
 import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.entity.ImageData;
 import app.morphe.extension.instagram.entity.MediaData;
+import app.morphe.extension.instagram.patches.navigation.GlassNavigationBar;
 import app.morphe.extension.instagram.settings.preference.widgets.InstagramPreferenceStyle;
 import app.morphe.extension.instagram.utils.MediaUrls;
 import app.morphe.extension.shared.Logger;
@@ -298,6 +299,7 @@ final class DownloadSelectionSheet {
                     ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
                     : flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
+        GlassNavigationBar.applyDialogGlass(dialog);
         dialog.show();
     }
 

@@ -274,6 +274,10 @@ public class SettingsStatus {
     public static void reelSeekBar() {
         reelSeekBar = true;
     }
+    public static boolean reelNoLongPressMenu = false;
+    public static void reelNoLongPressMenu() {
+        reelNoLongPressMenu = true;
+    }
     public static boolean improveImageViewing = false;
     public static void improveImageViewing() {
         improveImageViewing = true;
@@ -418,6 +422,7 @@ public class SettingsStatus {
         FLAGS.put(str("piko_reel_seek_bar_photos"), SettingsStatus.reelSeekBar);
         FLAGS.put(str("piko_reel_seek_bar_offset"), SettingsStatus.reelSeekBar);
         FLAGS.put(str("piko_reel_seek_bar_touch_height"), SettingsStatus.reelSeekBar);
+        FLAGS.put(str("piko_reel_no_long_press_menu"), SettingsStatus.reelNoLongPressMenu);
         FLAGS.put(str("piko_unlimited_replays"),SettingsStatus.unlimitedReplaysOnEphemeralMedia);
         FLAGS.put(str("piko_disable_disappearing_messages_gesture"), SettingsStatus.disableDisappearingMessagesGesture);
         FLAGS.put(str("piko_send_keyboard_gifs"), SettingsStatus.sendKeyboardGifs);

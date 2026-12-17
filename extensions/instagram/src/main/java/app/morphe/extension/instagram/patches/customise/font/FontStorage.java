@@ -8,7 +8,11 @@ package app.morphe.extension.instagram.patches.customise.font;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.fonts.Font;
+import android.graphics.fonts.FontFamily;
+import android.graphics.fonts.FontStyle;
 import android.net.Uri;
+import android.os.Build;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -237,16 +241,42 @@ public final class FontStorage {
         return header[0] == 0x00 && header[1] == 0x01 && header[2] == 0x00 && header[3] == 0x00;
     }
 
+    private static boolean hasFontHeader(File file) {
+        if (file == null || !file.isFile() || file.length() < 4) return false;
+        byte[] header = new byte[4];
+        try (InputStream in = new FileInputStream(file)) {
+            return readFully(in, header) && isFontHeader(header);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /**
-     * The font in the file, or null when it isn't one. {@link Typeface#createFromFile} falls back
-     * to the default typeface instead; {@link Typeface.Builder} without a fallback family returns
-     * null when the font can't be parsed or has no usable character map.
+     * The font in the file, or null when it isn't one. On Android 10+ loads the file via
+     * {@link Font.Builder} as weight {@link FontStyle#FONT_WEIGHT_NORMAL} (keeping its slant)
+     * so bold font files aren't double-thickened when the UI asks for bold.
      */
-    private static Typeface parse(File file) {
+    static Typeface parse(File file) {
+        if (!hasFontHeader(file)) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                Font font = new Font.Builder(file).build();
+                return new Typeface.CustomFallbackBuilder(new FontFamily.Builder(font).build())
+                        .setStyle(resolvedStyle(font))
+                        .build();
+            } catch (IOException | RuntimeException e) {
+                return null;
+            }
+        }
         try {
             return new Typeface.Builder(file).build();
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    static FontStyle resolvedStyle(Font font) {
+        return new FontStyle(FontStyle.FONT_WEIGHT_NORMAL, font.getStyle().getSlant());
     }
 }

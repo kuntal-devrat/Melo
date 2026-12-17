@@ -17,7 +17,7 @@ public final class GlassLook {
     private GlassLook() {
     }
 
-    public static final int HEADER = 0, REELS = 1, SHARE = 2, COMMENTS = 3;
+    public static final int HEADER = 0, REELS = 1, SHARE = 2, COMMENTS = 3, SHEET = 4;
 
     public static final int FROST_DEFAULT = 4, MILK_DEFAULT = 5, RIM_DEFAULT = 6;
 

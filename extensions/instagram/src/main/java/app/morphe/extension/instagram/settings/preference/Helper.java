@@ -22,6 +22,9 @@ import java.util.function.BooleanSupplier;
 
 import app.morphe.extension.instagram.patches.ReelsPlayback;
 import app.morphe.extension.instagram.patches.dm.InboxLock;
+import app.morphe.extension.instagram.patches.feed.rounded.CarouselPeek;
+import app.morphe.extension.instagram.patches.feed.rounded.RoundedViewWatcher;
+import app.morphe.extension.instagram.patches.feed.rounded.StoryCorners;
 import app.morphe.extension.instagram.patches.privacy.AppLock;
 
 import app.morphe.extension.instagram.settings.preference.widgets.SwitchPref;
@@ -257,6 +260,12 @@ public class Helper {
                 if (saved) {
                     if (Settings.RESUME_REELS_AFTER_SCROLLING.key.equals(key)) {
                         ReelsPlayback.onSettingChanged();
+                    } else if (Settings.ROUNDED_STORY_CORNERS.key.equals(key)) {
+                        StoryCorners.register();
+                        RoundedViewWatcher.ensureRegistered();
+                    } else if (Settings.CAROUSEL_PEEK.key.equals(key)) {
+                        CarouselPeek.register();
+                        RoundedViewWatcher.ensureRegistered();
                     } else if (Settings.APP_LOCK.key.equals(key) && newValue instanceof Boolean) {
                         AppLock.onEnabledChanged((Boolean) newValue);
                     }
@@ -273,11 +282,11 @@ public class Helper {
     }
 
     private void confirmEnableNotesCustomColor(Preference preference, Object previousValue) {
-        new AlertDialog.Builder(InstagramPreferenceStyle.dialogContext(context))
+        AlertDialog dialog = new AlertDialog.Builder(InstagramPreferenceStyle.dialogContext(context))
                 .setTitle(str("piko_notes_risk_warning_title"))
                 .setMessage(str("piko_notes_risk_warning_message"))
                 .setNegativeButton(str("piko_cancel"), null)
-                .setPositiveButton(str("piko_notes_risk_enable"), (dialog, which) -> {
+                .setPositiveButton(str("piko_notes_risk_enable"), (d, which) -> {
                     String key = Settings.ENABLE_NOTES_CUSTOM_TEXT_COLOR.key;
                     if (SharedPref.setBooleanPref(key, true)) {
                         SettingsRestart.markChanged(key, previousValue, Boolean.TRUE);
@@ -286,7 +295,9 @@ public class Helper {
                         }
                     }
                 })
-                .show();
+                .create();
+        app.morphe.extension.instagram.patches.navigation.GlassNavigationBar.applyDialogGlass(dialog);
+        dialog.show();
     }
 
     private static final String INSTANTS_ACK_PREFS = "melo_instants_risk";

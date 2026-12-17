@@ -820,7 +820,7 @@ public final class NotesCustomColorPatch {
         ScrollView scroll = new ScrollView(dialogCtx);
         scroll.addView(content);
 
-        new AlertDialog.Builder(dialogCtx)
+        AlertDialog pickerDialog = new AlertDialog.Builder(dialogCtx)
                 .setTitle(str(isTextColor ? "piko_notes_text_color_title" : "piko_notes_bubble_color_title"))
                 .setView(scroll)
                 .setPositiveButton(str("piko_ok"), (dialog, which) -> {
@@ -849,7 +849,9 @@ public final class NotesCustomColorPatch {
                     syncBubbleEditorButtonsAfterToggle();
                 })
                 .setNegativeButton(str("piko_cancel"), null)
-                .show();
+                .create();
+        app.morphe.extension.instagram.patches.navigation.GlassNavigationBar.applyDialogGlass(pickerDialog);
+        pickerDialog.show();
     }
 
     // -------------------------------------------------------------------------

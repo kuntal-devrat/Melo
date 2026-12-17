@@ -77,7 +77,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
     private boolean relaidOut;
     private int skippedFrames;
     private boolean barWasShown = true;
-    private static final int MAX_SKIPPED_FRAMES = 2;
+    private static final int MAX_SKIPPED_FRAMES = 1;
     /** The selected tab last frame, to notice a page switch. */
     private View lastTab;
     /** After a page switch, the videos under the bar aren't copied for this long. */
@@ -300,7 +300,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
      * onPreDraw). A few events (back from a pause, a relayout of ours) also redraw it for this
      * many frames after, for what moves on once they're done.
      */
-    private static final int WAKE_FRAMES = 4;
+    private static final int WAKE_FRAMES = 2;
     /** Frames still to redraw the glass on whether or not anything changed (see {@link #forceFrames}). */
     private int forcedFrames;
 
@@ -410,6 +410,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
                     // frame), and keep video copies off the render thread while it draws.
                     if (headerBlur != null) headerBlur.rescanSoon();
                     SurfaceSnapshots.pauseCopies(SWITCH_COPY_PAUSE_MS);
+                    sampler.pause(SWITCH_COPY_PAUSE_MS);
                 }
             }
             if (headerBlur != null) {
@@ -513,8 +514,6 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         }
 
         glass.setDark(isDark());
-        glass.setOverMedia(previewOverMedia != null ? previewOverMedia
-                : isReelsSelected() && LiquidGlassNavBar.effectsActive() && LiquidGlassNavBar.reelsClearGlass());
 
         if (shadow != null && shadow.getAlpha() != 0f) shadow.setAlpha(0f);
 
@@ -526,21 +525,17 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         enforceFloating();
     }
 
-    /** Keeps what Instagram pins to a page's bottom corner clear of the bar and its blur. */
+    /** Keeps what Instagram pins to a page's bottom corner clear of the pill bar. */
     private void enforceFloating() {
         if (instants == null) return;
         int limit = FloatingAboveBar.NO_LIMIT;
         if (isBarShown()) {
-            // Where the blur above the pill starts, in layout positions (the bar shrinking while
-            // scrolling mustn't move what sits above it); a little into its faint top edge.
             ViewGroup parent = (ViewGroup) bar.getParent();
             parent.getLocationInWindow(location);
-            // Only while the blur is shown and laid out: under the solid bar it's always gone,
-            // never laid out, and its top of 0 lifted the stack to the top of the screen.
-            boolean blurLaidOut = bottomBlur != null && bottomBlur.getVisibility() == View.VISIBLE
-                    && bottomBlur.getHeight() > 0;
-            int top = blurLaidOut ? bottomBlur.getTop() : bar.getTop() - dp(36);
-            limit = location[1] + top + dp(8);
+            float pillTop = glass != null ? glass.getPill().top : 0f;
+            // Clamp flush to the pill's top edge without adding extra upward padding;
+            // Instants already carries its own bottom inset inside its wrapper.
+            limit = location[1] + bar.getTop() + Math.round(pillTop);
         }
         if (instants.enforce(limit)) relaidOut = true;
     }
@@ -596,7 +591,6 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
             lp.height = height;
             lp.bottomMargin = -bottomInset;
             bottomBlur.setLayoutParams(lp);
-            relaidOut = true;
         }
         bottomBlur.setDark(dark);
         // Keep edge blur off on Reels so Reels retains stock insets and native controls.
@@ -663,13 +657,6 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         }
         return false;
     }
-
-    /** Clearer glass over Reels or not, for the settings preview; null to follow Instagram. */
-    void forceOverMedia(Boolean overMedia) {
-        previewOverMedia = overMedia;
-    }
-
-    private Boolean previewOverMedia;
 
     /** Light or dark regardless of Instagram, for the settings preview; null to follow Instagram. */
     void forceDark(Boolean dark) {

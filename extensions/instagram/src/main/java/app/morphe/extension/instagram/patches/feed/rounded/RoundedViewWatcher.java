@@ -29,6 +29,10 @@ import app.morphe.extension.shared.Utils;
 public final class RoundedViewWatcher {
     public interface Member {
         boolean preDraw(Activity owner, boolean laidOut);
+
+        default boolean active() {
+            return true;
+        }
     }
 
     private static final WeakHashMap<Activity, Session> sessions = new WeakHashMap<>();
@@ -55,7 +59,11 @@ public final class RoundedViewWatcher {
             @Override
             public void onActivityResumed(@NonNull Activity activity) {
                 for (Member member : snapshotMembers()) {
-                    join(activity, member);
+                    if (member.active()) {
+                        join(activity, member);
+                    } else {
+                        leave(activity, member);
+                    }
                 }
             }
 
@@ -139,6 +147,7 @@ public final class RoundedViewWatcher {
             View.OnAttachStateChangeListener {
         private final WeakReference<Activity> activity;
         private final Map<Member, Boolean> members = new LinkedHashMap<>();
+        private Member[] memberSnapshot = new Member[0];
         private ViewTreeObserver observer;
         private boolean waiting;
 
@@ -150,6 +159,7 @@ public final class RoundedViewWatcher {
             Activity owner = activity.get();
             if (owner == null || members.containsKey(member)) return;
             members.put(member, Boolean.TRUE);
+            memberSnapshot = members.keySet().toArray(new Member[0]);
             View decor = owner.getWindow().getDecorView();
             if (observer != null) {
                 decor.invalidate();
@@ -164,13 +174,16 @@ public final class RoundedViewWatcher {
         }
 
         boolean remove(Member member) {
-            if (members.remove(member) == null || !members.isEmpty()) return false;
+            if (members.remove(member) == null) return false;
+            memberSnapshot = members.keySet().toArray(new Member[0]);
+            if (!members.isEmpty()) return false;
             clear();
             return true;
         }
 
         void clear() {
             members.clear();
+            memberSnapshot = new Member[0];
             ViewTreeObserver tree = observer;
             observer = null;
             if (tree != null && tree.isAlive()) {
@@ -213,7 +226,9 @@ public final class RoundedViewWatcher {
         public boolean onPreDraw() {
             Activity owner = activity.get();
             boolean changed = false;
-            for (Member member : new ArrayList<>(members.keySet())) {
+            Member[] snapshot = memberSnapshot;
+            for (int i = 0; i < snapshot.length; i++) {
+                Member member = snapshot[i];
                 Boolean laidOut = members.get(member);
                 if (laidOut == null) continue;
                 members.put(member, Boolean.FALSE);
@@ -223,7 +238,9 @@ public final class RoundedViewWatcher {
                     changed |= member.preDraw(owner, laidOut);
                 }
             }
-            return !changed;
+            // Outline and scale updates take effect in this draw pass; returning false
+            // cancels frames and causes visible jitter during 120fps scrolling.
+            return true;
         }
     }
 }

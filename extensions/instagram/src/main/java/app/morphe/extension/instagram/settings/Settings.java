@@ -13,6 +13,14 @@ public class Settings {
     public static final BooleanSetting PIKO_DEBUG = new BooleanSetting("piko_debug", false, REQUIRED);
     public static final BooleanSetting MATERIAL_YOU_THEME = new BooleanSetting("material_you_theme", false, NOT_REQUIRED);
     public static final BooleanSetting AMOLED_THEME = new BooleanSetting("amoled_theme", false, NOT_REQUIRED);
+    public static final StringSetting MATERIAL_YOU_SEED_COLOR =
+            new StringSetting("material_you_seed_color", "", NOT_REQUIRED);
+    public static final StringSetting MATERIAL_YOU_LIGHT_COLOR =
+            new StringSetting("material_you_seed_color_light", "common", NOT_REQUIRED);
+    public static final StringSetting MATERIAL_YOU_DARK_COLOR =
+            new StringSetting("material_you_seed_color_dark", "common", NOT_REQUIRED);
+    public static final BooleanSetting MATERIAL_YOU_WHITE_BACKGROUND =
+            new BooleanSetting("material_you_white_background", false, NOT_REQUIRED);
     public static final StringSetting INSTAGRAM_THEME_MODE =
             new StringSetting("instagram_theme_mode", "-1", NOT_REQUIRED);
     public static final BooleanSetting INSTAGRAM_THEME_MODE_SYNCHRONIZED =
@@ -89,6 +97,7 @@ public class Settings {
     public static final BooleanSetting BLOCK_CHAT_REELS = new BooleanSetting("block_chat_reels", false, NOT_REQUIRED);
     public static final BooleanSetting REEL_SEEK_BAR_THUMB = new BooleanSetting("reel_seek_bar_thumb", false, NOT_REQUIRED);
     public static final BooleanSetting REEL_SEEK_BAR_PHOTOS = new BooleanSetting("reel_seek_bar_photos", false, NOT_REQUIRED);
+    public static final BooleanSetting REEL_NO_LONG_PRESS_MENU = new BooleanSetting("reel_no_long_press_menu", false, NOT_REQUIRED);
     public static final StringSetting REEL_SEEK_BAR_OFFSET_DP = new StringSetting("reel_seek_bar_offset_dp", "0", NOT_REQUIRED);
     public static final StringSetting REEL_SEEK_BAR_TOUCH_HEIGHT = new StringSetting("reel_seek_bar_touch_height", "0", NOT_REQUIRED);
     public static final BooleanSetting IMPROVE_IMAGE_VIEWING = new BooleanSetting("improve_image_viewing", false, REQUIRED);
@@ -123,12 +132,19 @@ public class Settings {
     public static final BooleanSetting GLASS_HEADER_BUTTONS = new BooleanSetting("liquid_glass_header_buttons", true, REQUIRED);
     public static final BooleanSetting GLASS_WHITE_HEADER_TITLE = new BooleanSetting("liquid_glass_white_header_title", false, NOT_REQUIRED);
     public static final BooleanSetting GLASS_REELS_FULL_SCREEN = new BooleanSetting("liquid_glass_reels_full_screen", false, NOT_REQUIRED);
-    public static final BooleanSetting GLASS_REELS_CLEAR_GLASS = new BooleanSetting("liquid_glass_reels_clear_glass", true, NOT_REQUIRED);
     public static final BooleanSetting GLASS_SOLID_REELS = new BooleanSetting("liquid_glass_solid_reels", false, REQUIRED);
     public static final BooleanSetting GLASS_SHARE_MENU = new BooleanSetting("liquid_glass_share_menu", true, NOT_REQUIRED);
     public static final BooleanSetting GLASS_SHARE_BUTTONS = new BooleanSetting("glass_look_share_buttons", true, NOT_REQUIRED);
     public static final BooleanSetting GLASS_COMMENTS = new BooleanSetting("liquid_glass_comments", true, NOT_REQUIRED);
     public static final BooleanSetting GLASS_COMMENTS_FIELD = new BooleanSetting("glass_look_comments_field", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_OTHER_SHEETS = new BooleanSetting("liquid_glass_other_sheets", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_MODAL_SHEETS = new BooleanSetting("liquid_glass_modal_sheets", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_EXPLORE_SEARCH = new BooleanSetting("liquid_glass_explore_search", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_EXTRA_HEADERS = new BooleanSetting("liquid_glass_extra_headers", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_DM_THREAD = new BooleanSetting("liquid_glass_dm_thread", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_STORY_BAR = new BooleanSetting("liquid_glass_story_bar", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_FEED_PILLS = new BooleanSetting("liquid_glass_feed_pills", true, NOT_REQUIRED);
+    public static final BooleanSetting GLASS_AMBIENT_LIGHT = new BooleanSetting("liquid_glass_ambient_light", true, NOT_REQUIRED);
     public static final StringSetting GLASS_BLUR_RADIUS = new StringSetting("liquid_glass_blur_radius", "4", NOT_REQUIRED);
     public static final StringSetting GLASS_REFRACTION = new StringSetting("liquid_glass_refraction", "60", NOT_REQUIRED);
     public static final StringSetting GLASS_OPACITY = new StringSetting("liquid_glass_opacity", "55", NOT_REQUIRED);

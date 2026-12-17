@@ -266,20 +266,6 @@ final class LiquidGlassDrawable extends Drawable {
         invalidateSelf();
     }
 
-    /**
-     * Over Reels, iOS's bar is much clearer glass than over the feed: the video shows plainly
-     * through it. The tint eases there and back like any other change.
-     */
-    void setOverMedia(boolean overMedia) {
-        if (this.overMedia == overMedia) return;
-        this.overMedia = overMedia;
-        invalidateSelf();
-    }
-
-    private boolean overMedia;
-    /** Over Reels the Opacity setting is scaled down by this much. */
-    private static final float MEDIA_TINT_SCALE = 0.4f;
-
     void setHostColorHint(Integer color) {
         hostColorHint = color;
     }
@@ -304,8 +290,8 @@ final class LiquidGlassDrawable extends Drawable {
         // Measured from iOS Instagram screenshots: the bar is mostly material, ~86% near black
         // in dark mode and ~85% white in light mode, with what's behind it only showing faintly.
         // The Opacity setting is the base (86% by default).
-        float base = style.opacity * (overMedia ? MEDIA_TINT_SCALE : 1f);
-        if (backdropLuminance < 0f || overMedia) return base;
+        float base = style.opacity;
+        if (backdropLuminance < 0f) return base;
         float extra = dark ? 0.06f * smoothstep(0.45f, 0.85f, backdropLuminance)
                 : 0.05f * (1f - smoothstep(0.22f, 0.62f, backdropLuminance));
         return Math.min(1f, base + extra * (1f - base) / 0.14f);
@@ -502,6 +488,9 @@ final class LiquidGlassDrawable extends Drawable {
 
         int w = Math.round(pill.width()) + 2 * pad;
         int h = Math.round(pill.height()) + 2 * pad;
+        float blurScale = blurRadiusPx >= 2 ? 0.5f : 1f;
+        int bw = Math.max(1, Math.round(w * blurScale));
+        int bh = Math.max(1, Math.round(h * blurScale));
 
         if (backdrop == null) {
             backdrop = new RenderNode("LiquidGlassBackdrop");
@@ -510,14 +499,15 @@ final class LiquidGlassDrawable extends Drawable {
             refracted = new RenderNode("LiquidGlassRefraction");
             clipped = new RenderNode("LiquidGlassClip");
         }
-        backdrop.setPosition(0, 0, w, h);
+        backdrop.setPosition(0, 0, bw, bh);
 
         // Pill origin in the parent's coordinate space.
         float originX = host.getLeft() + host.getTranslationX() + pill.left;
         float originY = host.getTop() + host.getTranslationY() + pill.top;
 
-        RecordingCanvas rc = backdrop.beginRecording(w, h);
+        RecordingCanvas rc = backdrop.beginRecording(bw, bh);
         try {
+            if (bw != w || bh != h) rc.scale(bw / (float) w, bh / (float) h);
             rc.translate(pad - originX, pad - originY);
             for (int i = 0; i < hostIndex; i++) {
                 View child = parent.getChildAt(i);
@@ -543,7 +533,7 @@ final class LiquidGlassDrawable extends Drawable {
             backdrop.endRecording();
         }
 
-        updateEffects(w, h, pad, radius, strength, refract, blurRadiusPx);
+        updateEffects(w, h, pad, radius, strength, refract, blurRadiusPx, blurScale);
         backdrop.setRenderEffect(blurEffect);
 
         // Refraction runs in its own node rather than chained after the blur: in a chain the
@@ -554,6 +544,7 @@ final class LiquidGlassDrawable extends Drawable {
             refracted.setPosition(0, 0, w, h);
             RecordingCanvas gc = refracted.beginRecording(w, h);
             try {
+                if (bw != w || bh != h) gc.scale(w / (float) bw, h / (float) bh);
                 gc.drawRenderNode(backdrop);
             } finally {
                 refracted.endRecording();
@@ -576,6 +567,7 @@ final class LiquidGlassDrawable extends Drawable {
         RecordingCanvas cc = clipped.beginRecording();
         try {
             cc.translate(-pad, -pad);
+            if (source == backdrop && (bw != w || bh != h)) cc.scale(w / (float) bw, h / (float) bh);
             cc.drawRenderNode(source);
         } finally {
             clipped.endRecording();
@@ -595,7 +587,7 @@ final class LiquidGlassDrawable extends Drawable {
     }
 
     private void updateEffects(int w, int h, int pad, float radius, float strength, boolean refract,
-                               int blurRadiusPx) {
+                               int blurRadiusPx, float blurScale) {
         int radiusKey = Math.round(radius), strengthKey = Math.round(strength);
         int liquidKey = Math.round(liquid * 20);
         boolean same = effectsValid && keyW == w && keyH == h && keyPad == pad && keyDark == dark
@@ -626,8 +618,9 @@ final class LiquidGlassDrawable extends Drawable {
         keyVersion = style.version;
         keyLiquid = liquidKey;
 
+        float scaledBlur = blurRadiusPx * blurScale;
         blurEffect = blurRadiusPx > 0
-                ? RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
+                ? RenderEffect.createBlurEffect(Math.max(1f, scaledBlur), Math.max(1f, scaledBlur), Shader.TileMode.CLAMP)
                 : null;
 
         if (!refract) {

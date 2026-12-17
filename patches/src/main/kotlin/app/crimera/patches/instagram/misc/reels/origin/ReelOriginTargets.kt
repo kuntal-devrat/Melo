@@ -160,7 +160,12 @@ private fun BytecodePatchContext.resolveWrappedMedia(
 private fun BytecodePatchContext.findTrialBridge(): (() -> Unit)? = try {
     activeTrialBridge(REEL_ORIGIN_PATCH)
 } catch (unknown: PatchException) {
-    patchLog.warning("${unknown.message}. $REEL_ORIGIN_PATCH goes in looking for trial reels via Entity/date fallback.")
+    val usesLiveTreeEntity = classDefByOrNull(MEDIA_CLASS_NAME)
+        ?.methods
+        ?.any { it.name == "hasFieldValue" } == true
+    if (!usesLiveTreeEntity) {
+        patchLog.warning("${unknown.message}. $REEL_ORIGIN_PATCH goes in looking for trial reels via Entity/date fallback.")
+    }
     null
 }
 

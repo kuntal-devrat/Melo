@@ -26,8 +26,17 @@ public final class RoundedCorners {
 
     private static final RoundedFrames kept = new RoundedFrames();
     private static final Map<View, Boolean> listened = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<View, Integer> coveredChildren = Collections.synchronizedMap(new WeakHashMap<>());
     private static final View.OnLayoutChangeListener LAID_OUT =
-            (frame, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> laidOut(frame);
+            (frame, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if ((right - left) == (oldRight - oldLeft)
+                        && (bottom - top) == (oldBottom - oldTop)) {
+                    Integer count = coveredChildren.get(frame);
+                    int curCount = frame instanceof ViewGroup ? ((ViewGroup) frame).getChildCount() : 0;
+                    if (count != null && count == curCount) return;
+                }
+                laidOut(frame);
+            };
 
     private RoundedCorners() {
     }
@@ -38,15 +47,28 @@ public final class RoundedCorners {
 
     public static void made(Object holder) {
         try {
-            StoryCorners.register();
-            CarouselPeek.register();
-            RoundedViewWatcher.ensureRegistered();
+            boolean storyActive = StoryCorners.wanted() || !StoryCorners.isEmpty();
+            boolean peekActive = CarouselPeek.wanted() || !CarouselPeek.isEmpty();
+            boolean postWanted = wanted();
+            if (!postWanted && !storyActive && !peekActive && kept.isEmpty()) return;
+
             Object frame = RoundedTargets.frame(holder);
             if (!(frame instanceof View)) return;
             View view = (View) frame;
-            Activity owner = RoundedViewWatcher.ownerOf(view);
-            if (owner != null) RoundedViewWatcher.joinAll(owner);
-            if (!wanted()) {
+
+            if (storyActive || peekActive) {
+                if (storyActive) StoryCorners.register();
+                if (peekActive) CarouselPeek.register();
+                RoundedViewWatcher.ensureRegistered();
+                Activity owner = RoundedViewWatcher.ownerOf(view);
+                if (owner != null) {
+                    if (storyActive) StoryCorners.watch(owner);
+                    if (peekActive) CarouselPeek.watch(owner);
+                }
+            }
+            if (CarouselPeek.wanted()) CarouselPeek.tryAttach(view);
+
+            if (!postWanted) {
                 if (!kept.isEmpty()) kept.putBack();
                 return;
             }
@@ -60,12 +82,14 @@ public final class RoundedCorners {
     static void laidOut(View frame) {
         try {
             if (!wanted()) {
+                coveredChildren.remove(frame);
                 if (!kept.isEmpty()) kept.putBack();
                 return;
             }
             View cover = cover(frame);
             if (cover != null) {
                 kept.round(cover, RADIUS_DP * cover.getResources().getDisplayMetrics().density);
+                coveredChildren.put(frame, frame instanceof ViewGroup ? ((ViewGroup) frame).getChildCount() : 0);
             }
         } catch (Throwable ignored) {
         }

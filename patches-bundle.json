@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-14T06:53:27",
-  "description": "Melo v0.1.6 (Release) for Instagram 458.0.0.58.163 (Morphe Patcher 2.8.2)\n\n- Added **App lock** patch (`Melo Settings > Security`) with fingerprint, face, or screen lock authentication on launch/resume, configurable re-lock timeout (`Right away`, `1`, `5`, `15` min), and hidden recent-apps previews\n- Fixed **Custom color for Notes text & bubble** music Note playback button (`music_note_playback_button_compose_view`) and equalizer/accessory tinting when custom colors are active without first selecting a built-in Instagram preset (fixes `#1`)\n- Added **Bottom edge blur** toggle and Liquid Glass style selector in **Customize Liquid Glass**, keeping Reels viewport & overlays native (`ReelsOverlayLifter` removed)\n- Added account-risk confirmation prompt and README notice for **Custom color for Notes text & bubble**\n- Added **`dev` pre-release channel** support alongside `main` stable releases",
-  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.1.6/patches-0.1.6.mpp",
+  "created_at": "2026-12-16T05:28:09",
+  "description": "Melo v0.1.7-dev.2 (Pre-release) for Instagram 458.0.0.58.163 (Morphe Patcher 2.8.2)\n\n#### Bug Fixes\n- **Reopened Comments sheet (AMOLED / Material You / Stock)**: always run `ShareSheetGlass` comment mount detection and layout/scroll nudges even when Liquid Glass or **Glass comments** is disabled, fixing disappearing comments without applying glass styling (fixes `#5`)\n- **DM Instants clamping (`FloatingAboveBar`)**: clamp DM Instants flush to the floating pill's top edge without an extra `10dp` upward jump, restoring default spacing above the navbar\n\n#### Improvements\n- **120 FPS feed & carousel scrolling**: stop `RoundedViewWatcher.onPreDraw()` from dropping frames when outlines/scales update, skip idle/non-dirty `CarouselPeek.refreshKnown()` reflection work on non-layout draw passes, and cache child counts in `RoundedCorners` to skip redundant ancestor walks during pure scroll passes (addresses `#3`)",
+  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.1.7-dev.2/patches-0.1.7-dev.2.mpp",
   "signature_download_url": "",
-  "version": "0.1.6"
+  "version": "0.1.7-dev.2"
 }

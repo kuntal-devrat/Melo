@@ -153,14 +153,14 @@ final class HeaderGlass {
             "  half glow = half((rim * (0.05 + 0.04 * press) + rim * rim * pow(max(facing, 0.0), 4.0) * 0.08) * rimLight);\n" +
             "  col.rgb += glow * w;\n" +
             "  col.a += glow * (1.0 - col.a);\n" +
-            "  float edge = 1.0 - smoothstep(0.0, 1.0 * dp, -d);\n" +
+            "  float edge = 1.0 - smoothstep(0.0, 1.15 * dp, -d);\n" +
             "  col.rgb *= 1.0 - edge * rimDark;\n" +
             // The tilt glint on the bent rim, on the circle this pixel belongs to.
             "  float2 ga = p - glint.xy;\n" +
             "  float2 gb = p - glintOpp;\n" +
             "  float gk = -0.5 / max(glint.z * glint.z, 1.0);\n" +
             "  float g = exp(dot(ga, ga) * gk) + 0.35 * exp(dot(gb, gb) * gk);\n" +
-            "  half shine = half((edge * (0.03 + 0.35 * spec) + rim * g * glint.w) * rimLight);\n" +
+            "  half shine = half((edge * (0.04 + 0.44 * spec) + rim * g * glint.w) * rimLight);\n" +
             "  col.rgb += shine * w;\n" +
             "  col.a += shine * (1.0 - col.a);\n" +
 
@@ -290,16 +290,17 @@ final class HeaderGlass {
         Arrays.fill(u, 0f);
         put(u, 0, c, c, r, clamp01(self.press.value));
         for (int i = 0; i < n; i++) put(u, 4 * (i + 1), c + nx[i], c + ny[i], nr[i], np[i]);
-        float tint = Math.min(1f, 0.80f * milk);
         if (self.dark) {
-            put(u, 16, 0.24f, 0.24f, 0.26f, tint);
+            float tint = Math.min(0.84f, 0.46f * milk);
+            put(u, 16, 0.063f, 0.071f, 0.086f, tint);
             u[20] = 1.0f;
-            u[21] = 0.03f;
+            u[21] = 0.0f;
             u[22] = 0f;
         } else {
+            float tint = Math.min(0.90f, 0.54f * milk);
             put(u, 16, 1f, 1f, 1f, tint);
-            u[20] = 1.08f;
-            u[21] = 0.025f;
+            u[20] = 1.04f;
+            u[21] = 0.01f;
             u[22] = Math.min(1f, 0.08f * rim);
         }
         u[23] = clamp01(self.reveal);
@@ -330,7 +331,7 @@ final class HeaderGlass {
             self.shader.setFloatUniform("dp", density);
         }
         if (blur == null) {
-            float radius = 9f * frost * density;
+            float radius = 12f * frost * density;
             blur = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP);
         }
         // Only a change of what the shader is given needs a new effect.

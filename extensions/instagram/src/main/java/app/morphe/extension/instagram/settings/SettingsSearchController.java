@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.List;
 
 import app.morphe.extension.instagram.constants.UI;
+import app.morphe.extension.instagram.patches.navigation.GlassNavigationBar;
 import app.morphe.extension.instagram.settings.preference.widgets.InstagramPreferenceStyle;
 import app.morphe.extension.instagram.settings.preference.widgets.InstagramSearchStyle;
 
@@ -77,6 +78,7 @@ public final class SettingsSearchController {
         this.listener = listener;
 
         searchContainer = createSearchBar();
+        GlassNavigationBar.styleSettingsSearchBar(searchContainer);
         View searchIcon = searchContainer.getChildAt(0);
 
         searchInput = new EditText(context);
@@ -195,6 +197,7 @@ public final class SettingsSearchController {
 
         // Only the entry scrolls; the editable field keeps its parent and input connection.
         LinearLayout bar = createSearchBar();
+        GlassNavigationBar.styleSettingsSearchBar(bar);
         bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         TextView hint = new TextView(context);
         hint.setText(str("piko_settings_search_hint"));
@@ -338,7 +341,8 @@ public final class SettingsSearchController {
                 InstagramPreferenceStyle.dp(context, 48)
         );
         params.gravity = Gravity.START | Gravity.TOP;
-        params.setMarginStart(InstagramPreferenceStyle.dp(context, 51));
+        params.setMarginStart(InstagramPreferenceStyle.dp(
+                context, GlassNavigationBar.isEffectsActive() ? 66 : 51));
         params.setMarginEnd(InstagramPreferenceStyle.dp(context, 15));
         params.topMargin = InstagramPreferenceStyle.dp(context, 11);
         return params;
