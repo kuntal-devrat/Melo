@@ -131,24 +131,23 @@ public final class InstantsGalleryHelper {
             View decor = activity.getWindow().getDecorView();
             decor.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
                 if (owner.isFinishing() || owner.isDestroyed()) return;
-                // Only the camera's own activity drives the preview overlay;
-                // activities opened on top of it (archive, picker) just make
-                // it lose focus and that removes the overlay right away.
-                if (owner != cameraActivityRef.get()) {
-                    log("focus " + hasFocus + " on non-camera activity");
+                if (!hasFocus) {
+                    // Another screen (picker, archive, home) took over: keep the
+                    // preview attached in the camera window so coming back shows
+                    // the picked media immediately, never a camera frame first.
                     return;
                 }
-                log("camera activity focus " + hasFocus);
-                if (hasFocus) {
-                    if (cameraOpen) {
-                        MAIN.post(() -> {
-                            if (!sOverlayShown && (sPendingBitmap != null || sPendingVideoThumb != null)) {
-                                showPreviewOverlay();
-                            }
-                        });
-                    }
-                } else {
-                    MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+                if (owner != cameraActivityRef.get()) {
+                    log("focus on non-camera activity");
+                    return;
+                }
+                log("camera activity focus true");
+                if (cameraOpen) {
+                    MAIN.post(() -> {
+                        if (!sOverlayShown && (sPendingBitmap != null || sPendingVideoThumb != null)) {
+                            showPreviewOverlay();
+                        }
+                    });
                 }
             });
         } catch (Throwable t) {
@@ -212,8 +211,10 @@ public final class InstantsGalleryHelper {
                     boolean attached = container != null && container.isAttachedToWindow();
                     boolean shown = attached && container.isShown();
                     boolean rectOk = shown && container.getGlobalVisibleRect(rect);
-                    boolean focused = content.hasWindowFocus();
-                    visible = attached && shown && rectOk && focused;
+                    // Window focus is deliberately not required: while another
+                    // screen is on top the camera window still holds the overlay,
+                    // so returning to it shows the pick without a camera frame.
+                    visible = attached && shown && rectOk;
                 }
                 if (sLastTickVisible == null || sLastTickVisible != visible) {
                     sLastTickVisible = visible;
@@ -284,6 +285,16 @@ public final class InstantsGalleryHelper {
         container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
+                // Camera screen re-attached (back from another screen inside the
+                // same activity): put the pending preview back right away.
+                if (cameraOpen && (sPendingBitmap != null || sPendingVideoThumb != null)) {
+                    MAIN.post(() -> {
+                        if (cameraOpen && !sOverlayShown
+                                && (sPendingBitmap != null || sPendingVideoThumb != null)) {
+                            showPreviewOverlay();
+                        }
+                    });
+                }
             }
 
             @Override
@@ -635,15 +646,6 @@ public final class InstantsGalleryHelper {
                     tlp.topMargin = cutCy + dp(activity, 28);
                     root.addView(label, tlp);
 
-                    // A light segment circles the viewfinder outline while the
-                    // picked video is being prepared.
-                    InstantsBorderProgress border = new InstantsBorderProgress(activity);
-                    border.setTag(PREVIEW_TAG);
-                    FrameLayout.LayoutParams borderLp =
-                            new FrameLayout.LayoutParams(cut[2], cut[2]);
-                    borderLp.leftMargin = contRect.left - rootPos[0] + cut[0];
-                    borderLp.topMargin = contRect.top - rootPos[1] + cut[1];
-                    root.addView(border, borderLp);
                 }
             }
         }
