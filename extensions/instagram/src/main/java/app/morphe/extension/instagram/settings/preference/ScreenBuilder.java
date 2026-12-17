@@ -297,14 +297,6 @@ public class ScreenBuilder {
                                 Settings.GLASS_FEED_PILLS
                         ),
                         () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
-                ),
-                helper.availableWhen(
-                        helper.switchPreference(
-                                str("piko_glass_ambient_light"),
-                                str("piko_glass_ambient_light_desc"),
-                                Settings.GLASS_AMBIENT_LIGHT
-                        ),
-                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
                 )
         };
 

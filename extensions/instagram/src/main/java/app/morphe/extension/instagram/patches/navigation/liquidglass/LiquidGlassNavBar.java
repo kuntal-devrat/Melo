@@ -118,10 +118,6 @@ public final class LiquidGlassNavBar {
         return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_FEED_PILLS);
     }
 
-    static boolean glassAmbientLight() {
-        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_AMBIENT_LIGHT);
-    }
-
     /**
      * Called by the video player hook: returning false selects TextureView instead of SurfaceView
      * so live video pixels pass through the view hierarchy and can be blurred by glass.

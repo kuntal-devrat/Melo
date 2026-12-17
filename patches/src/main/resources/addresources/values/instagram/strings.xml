@@ -274,11 +274,9 @@
     <string name="piko_glass_story_bar_desc">Turns the Story reply field into blurred frosted glass and adds glass discs to Story buttons</string>
     <string name="piko_glass_feed_pills">Glass feed &amp; carousel badges</string>
     <string name="piko_glass_feed_pills_desc">Applies frosted glass styling to carousel counters and feed mute/tag circles</string>
-    <string name="piko_glass_ambient_light">Ambient light glow</string>
-    <string name="piko_glass_ambient_light_desc">Projects a soft YouTube-style ambient glow from active Reels and Story colors into surrounding dark bars and sheets</string>
     <string name="piko_glass_experimental_toggle">Experimental</string>
-    <string name="piko_glass_experimental_expand">Additional glass sheets, headers, Stories, DM &amp; ambient glow (tap to expand)</string>
-    <string name="piko_glass_experimental_collapse">Additional glass sheets, headers, Stories, DM &amp; ambient glow (tap to collapse)</string>
+    <string name="piko_glass_experimental_expand">Additional glass sheets, headers, Stories &amp; DM controls (tap to expand)</string>
+    <string name="piko_glass_experimental_collapse">Additional glass sheets, headers, Stories &amp; DM controls (tap to collapse)</string>
     <string name="piko_glass_blur_radius">Blur radius</string>
     <string name="piko_glass_blur_radius_desc">Blur applied to content behind the pill (Android 12+)</string>
     <string name="piko_glass_refraction">Refraction strength</string>

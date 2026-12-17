@@ -144,7 +144,6 @@ public class Settings {
     public static final BooleanSetting GLASS_DM_THREAD = new BooleanSetting("liquid_glass_dm_thread", true, NOT_REQUIRED);
     public static final BooleanSetting GLASS_STORY_BAR = new BooleanSetting("liquid_glass_story_bar", true, NOT_REQUIRED);
     public static final BooleanSetting GLASS_FEED_PILLS = new BooleanSetting("liquid_glass_feed_pills", true, NOT_REQUIRED);
-    public static final BooleanSetting GLASS_AMBIENT_LIGHT = new BooleanSetting("liquid_glass_ambient_light", true, NOT_REQUIRED);
     public static final StringSetting GLASS_BLUR_RADIUS = new StringSetting("liquid_glass_blur_radius", "4", NOT_REQUIRED);
     public static final StringSetting GLASS_REFRACTION = new StringSetting("liquid_glass_refraction", "60", NOT_REQUIRED);
     public static final StringSetting GLASS_OPACITY = new StringSetting("liquid_glass_opacity", "55", NOT_REQUIRED);
