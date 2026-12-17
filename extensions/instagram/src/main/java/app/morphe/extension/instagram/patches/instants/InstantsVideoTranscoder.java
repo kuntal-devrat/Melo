@@ -27,27 +27,17 @@ import android.view.Surface;
 import java.io.File;
 import java.nio.ByteBuffer;
 
-/**
- * Re-encodes a picked video to H.264/AAC in an MP4 container — the shape
- * Instagram's instant pipeline expects (its own recordings are H.264).
- *
- * A source that is already H.264 is left alone: the caller checks the codec
- * first, so this only runs for HEVC/AV1/other sources.
- */
 final class InstantsVideoTranscoder {
     private static final int TIMEOUT_US = 10_000;
     private static final int TARGET_BITRATE = 6_000_000;
     private static final int FRAME_RATE = 30;
-    /** How long the encoder may make no progress after the decoder reaches EOS. */
+
+    // Fail when the encoder makes no progress this long after decoder EOS.
     private static final long ENCODER_STALL_TIMEOUT_NS = 15_000_000_000L;
 
     private InstantsVideoTranscoder() {
     }
 
-    /**
-     * Transcodes {@code source} into {@code target}. Returns true on success;
-     * on failure the caller keeps using the original file.
-     */
     static boolean transcode(File source, File target, int rotationDegrees) {
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec decoder = null;
@@ -78,9 +68,7 @@ final class InstantsVideoTranscoder {
             }
             if (videoTrack < 0 || videoFormat == null) return false;
 
-            // The audio track is copied through unchanged, so only formats an
-            // MP4 muxer accepts (AAC) can be carried. Reject other audio up
-            // front instead of silently producing a silent video.
+            // Audio is copied through; only AAC fits the MP4 muxer.
             if (audioFormat != null) {
                 String audioMime = audioFormat.getString(MediaFormat.KEY_MIME);
                 if (!MediaFormat.MIMETYPE_AUDIO_AAC.equals(audioMime)) {
@@ -90,7 +78,7 @@ final class InstantsVideoTranscoder {
 
             int width = videoFormat.getInteger(MediaFormat.KEY_WIDTH);
             int height = videoFormat.getInteger(MediaFormat.KEY_HEIGHT);
-            // The encoder needs even dimensions.
+
             int encWidth = (width / 2) * 2;
             int encHeight = (height / 2) * 2;
 
@@ -126,7 +114,7 @@ final class InstantsVideoTranscoder {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
             while (!encoderDone) {
-                // 1) Feed the decoder.
+
                 if (!inputDone) {
                     int inIndex = decoder.dequeueInputBuffer(TIMEOUT_US);
                     if (inIndex >= 0) {
@@ -142,27 +130,22 @@ final class InstantsVideoTranscoder {
                     }
                 }
 
-                // 2) Drain the decoder into the encoder's surface.
                 if (!outputDone) {
                     int outIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US);
                     if (outIndex >= 0) {
                         boolean endOfStream =
                                 (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
-                        // The render timestamp becomes the encoder's presentation
-                        // time: pass the sample's own PTS (ns). Using the boolean
-                        // overload stamps every frame with "now" and the muxed
-                        // file ends up with broken timing (garbage frames).
+
                         decoder.releaseOutputBuffer(outIndex, info.presentationTimeUs * 1000L);
                         if (endOfStream) {
                             outputDone = true;
                             encoder.signalEndOfInputStream();
                         }
                     } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        // The surface input changes nothing for the encoder side.
+
                     }
                 }
 
-                // 3) Drain the encoder into the muxer.
                 int encIndex = encoder.dequeueOutputBuffer(info, TIMEOUT_US);
                 if (encIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     lastEncoderProgressNs = System.nanoTime();
@@ -191,15 +174,11 @@ final class InstantsVideoTranscoder {
                     }
                 } else if (outputDone && encIndex == MediaCodec.INFO_TRY_AGAIN_LATER
                         && System.nanoTime() - lastEncoderProgressNs > ENCODER_STALL_TIMEOUT_NS) {
-                    // The decoder has finished but the encoder stopped making
-                    // progress: fail instead of looping forever. Progressing
-                    // conversions keep resetting the deadline above.
+
                     throw new IllegalStateException("encoder stalled after decoder EOS");
                 }
             }
 
-            // 4) Copy the audio track through unchanged (it is already AAC in
-            //    every source the picker accepts).
             if (audioFormat != null && muxerStarted) {
                 MediaExtractor audioExtractor = new MediaExtractor();
                 try {
@@ -222,11 +201,10 @@ final class InstantsVideoTranscoder {
                 }
             }
 
-            // Finalize the container before reporting success: a failed
-            // stop() means the file is unusable.
             if (!muxerStarted) {
                 throw new IllegalStateException("muxer never started");
             }
+            // Finalize the container before reporting success.
             muxer.stop();
             muxerStopped = true;
             success = true;
@@ -269,10 +247,9 @@ final class InstantsVideoTranscoder {
             } catch (Throwable ignored) {
             }
             if (!success) {
-                // The target is partial or missing finalization: remove it so
-                // the caller cannot select it.
+
                 try {
-                    //noinspection ResultOfMethodCallIgnored
+
                     target.delete();
                 } catch (Throwable ignored) {
                 }

@@ -25,11 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 
-/**
- * Headless fragment used only to launch the system picker and receive its
- * result. A framework fragment is used instead of an activity so the patched
- * app needs no new manifest component, and no onActivityResult hook.
- */
+// Headless fragment for launching the system picker and receiving its result.
 @SuppressWarnings("deprecation")
 public final class InstantsGalleryPicker extends Fragment {
     private static final int REQUEST_PICK = 0x4D31;
@@ -37,14 +33,13 @@ public final class InstantsGalleryPicker extends Fragment {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        // Recreated after a configuration change while a pick is pending: stay
-        // attached so the picker result is still delivered here.
+
+        // Restored while a pick is pending: stay attached for its result.
         if (state != null) return;
         Activity activity = getActivity();
         try {
             startActivityForResult(pickerIntent(), REQUEST_PICK);
-            // The picker is an external activity: its own transition is
-            // system-controlled, but the caller may override it.
+
             if (activity != null) {
                 activity.overridePendingTransition(
                         InstantsGalleryHelper.animId("melo_slide_up"), 0);
@@ -74,8 +69,7 @@ public final class InstantsGalleryPicker extends Fragment {
         Activity activity = getActivity();
         Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
         if (activity != null) {
-            // Returning from the picker: the camera stays put, the picker
-            // leaves downwards.
+
             activity.overridePendingTransition(0, InstantsGalleryHelper.animId("melo_slide_down"));
         }
         detach();

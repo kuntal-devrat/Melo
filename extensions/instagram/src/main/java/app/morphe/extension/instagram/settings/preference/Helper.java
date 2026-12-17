@@ -241,8 +241,6 @@ public class Helper {
                     }
                     saved = SharedPref.setBooleanPref(key, val);
                     if (saved && Settings.INSTANTS_ALLOW_LONG_VIDEOS.key.equals(key) && !val) {
-                        // Turning the risk-bearing mode off withdraws the warning
-                        // acknowledgment too; enabling again asks for it anew.
                         setInstantsLongAcknowledged(context, false);
                     }
                 } else if (newValClass.equals("String")) {
@@ -294,7 +292,7 @@ public class Helper {
     private static final String INSTANTS_ACK_PREFS = "melo_instants_risk";
     private static final String INSTANTS_LONG_ACK_KEY = "instants_long_videos";
 
-    /** Whether the user personally accepted the long-Instants account-risk warning. */
+    // Acknowledgment of the long-Instants account-risk warning.
     public static boolean isInstantsLongAcknowledged(Context context) {
         try {
             return context.getSharedPreferences(INSTANTS_ACK_PREFS, Context.MODE_PRIVATE)
@@ -312,7 +310,6 @@ public class Helper {
         }
     }
 
-    /** Clears any stored acknowledgment (used when settings are restored). */
     public static void clearInstantsLongAcknowledged(Context context) {
         try {
             context.getSharedPreferences(INSTANTS_ACK_PREFS, Context.MODE_PRIVATE)

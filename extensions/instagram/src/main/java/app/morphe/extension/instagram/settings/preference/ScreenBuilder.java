@@ -1273,8 +1273,7 @@ public class ScreenBuilder {
             );
         }
         if (SettingsStatus.instantsGallery) {
-            // A restored backup can carry instants_allow_long_videos without the
-            // account-risk warning ever having been accepted on this install.
+            // Restored backups must not bypass the account-risk acknowledgment.
             if (SharedPref.getBooleanPref(Settings.INSTANTS_ALLOW_LONG_VIDEOS)
                     && !Helper.isInstantsLongAcknowledged(context)) {
                 SharedPref.setBooleanPref(Settings.INSTANTS_ALLOW_LONG_VIDEOS.key, false);

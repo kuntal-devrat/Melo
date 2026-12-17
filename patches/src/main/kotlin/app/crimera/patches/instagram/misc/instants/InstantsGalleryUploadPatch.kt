@@ -37,7 +37,7 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 
 private const val GALLERY_HELPER =
     "$INSTANTS_DESCRIPTOR/InstantsGalleryHelper;"
-/** The camera's view model, kept under its real name in the app. */
+
 private const val CAMERA_VIEW_MODEL =
     "Lcom/instagram/quicksnap/camera/domain/QuickSnapCameraViewModel;"
 
@@ -50,10 +50,6 @@ private const val VIDEO_RECORDED_PREFIX =
 private fun Method.instructionsOrNull(): List<Instruction>? =
     implementation?.instructions?.toList()
 
-/**
- * The activity every screen is built on; hooked at entry to record the
- * current foreground activity.
- */
 internal object InstagramActivityFingerprint : Fingerprint(
     definingClass = "Lcom/instagram/base/activity/BaseFragmentActivity;",
     name = "onCreate",
@@ -61,10 +57,6 @@ internal object InstagramActivityFingerprint : Fingerprint(
     parameters = listOf("Landroid/os/Bundle;"),
 )
 
-/**
- * The camera's view model is created only when the camera screen opens: the
- * only method in the app that instantiates QuickSnapCameraViewModel.
- */
 internal object CameraViewModelFactoryFingerprint : Fingerprint(
     custom = { method, _ ->
         method.instructionsOrNull()?.any { instruction ->
@@ -74,11 +66,6 @@ internal object CameraViewModelFactoryFingerprint : Fingerprint(
     },
 )
 
-/**
- * The camera view model's clear hook: the only zero-argument method on the
- * view model whose first super call targets the same-named method of its
- * base class. Fires when the camera screen is destroyed.
- */
 internal object CameraClosedFingerprint : Fingerprint(
     definingClass = CAMERA_VIEW_MODEL,
     returnType = "V",
@@ -94,11 +81,6 @@ internal object CameraClosedFingerprint : Fingerprint(
     },
 )
 
-/**
- * The camera's "photo captured" callback: the 8-argument lambda that invokes
- * the view model's captured-photo step (Context, Bitmap, ViewModel, String).
- * Anchored on the callee's shape, never on its obfuscated name.
- */
 internal object CapturedPhotoFingerprint : Fingerprint(
     name = "invoke",
     returnType = "Ljava/lang/Object;",
@@ -119,10 +101,6 @@ internal object CapturedPhotoFingerprint : Fingerprint(
     },
 )
 
-/**
- * The coroutine that runs when a video recording ends: its constructor holds
- * the recorded file. The class name is a real Kotlin name in the app.
- */
 internal object VideoRecordedFingerprint : Fingerprint(
     name = "<init>",
     custom = { method, classDef ->
@@ -131,11 +109,6 @@ internal object VideoRecordedFingerprint : Fingerprint(
     },
 )
 
-/**
- * "Upload instants from gallery": lets the user pick a photo or video from the
- * gallery and post it as an instant. Every hook anchors on real names and
- * method shapes.
- */
 @Suppress("unused")
 val instantsGalleryUploadPatch = patch(
     name = "Upload instants from gallery",
@@ -146,7 +119,8 @@ val instantsGalleryUploadPatch = patch(
     compatibleWith(COMPATIBILITY_INSTAGRAM)
 
     execute {
-        // 1) Foreground activity tracking.
+
+        // Foreground activity.
         InstagramActivityFingerprint.method.addInstructions(
             0,
             """
@@ -154,7 +128,7 @@ val instantsGalleryUploadPatch = patch(
             """.trimIndent(),
         )
 
-        // 2) Camera opened: the view model factory runs as the camera screen opens.
+        // Camera opened.
         CameraViewModelFactoryFingerprint.method.addInstructions(
             0,
             """
@@ -162,7 +136,7 @@ val instantsGalleryUploadPatch = patch(
             """.trimIndent(),
         )
 
-        // 3) Camera closed: the view model's clear hook runs as it is destroyed.
+        // Camera closed.
         CameraClosedFingerprint.method.addInstructions(
             0,
             """
@@ -170,18 +144,16 @@ val instantsGalleryUploadPatch = patch(
             """.trimIndent(),
         )
 
+        // Settings and resources.
         enableSettings("instantsGallery")
 
-        // 4) The header button's icon and the picker animations.
         copyResources(
             "instagram/settings",
             ResourceGroup("drawable", "piko_instants_gallery_icon.xml"),
             ResourceGroup("anim", "melo_slide_up.xml", "melo_slide_down.xml"),
         )
 
-        // 5) Photo publish: right after the capture lambda casts its bitmap,
-        //    swap in the picked image (a mutable copy). Everything downstream
-        //    then works from it.
+        // Photo publish: swap the captured bitmap for the picked image.
         val captured = CapturedPhotoFingerprint.method
         val capturedInstructions = captured.implementation!!.instructions.toList()
         var castIndex = -1
@@ -205,8 +177,7 @@ val instantsGalleryUploadPatch = patch(
             """.trimIndent(),
         )
 
-        // 6) Video publish: at the recorded-video lambda's constructor entry,
-        //    swap the recording for the picked file and report its real size.
+        // Video publish: swap the recorded file for the picked video.
         val video = VideoRecordedFingerprint.method
         val videoTypes = video.parameterTypes.map { it.toString() }
         val fileIndex = videoTypes.indexOf(FILE_TYPE)
@@ -216,8 +187,7 @@ val instantsGalleryUploadPatch = patch(
         if (fileIndex < 0 || sizeIndexes.size < 2) {
             throw PatchException("Instants upload: unexpected video recorded constructor")
         }
-        // Parameter registers: wide parameters (J/D) take two registers,
-        // everything else one, so p-aliases resolve from the parameter list.
+
         fun pRegisterOf(paramIndex: Int): String {
             var register = 1
             for (i in 0 until paramIndex) {
