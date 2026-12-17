@@ -46,6 +46,7 @@ import java.util.List;
 
 import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.patches.customise.font.CustomFontContext;
+import app.morphe.extension.instagram.settings.AccountRiskWarnings;
 import app.morphe.extension.instagram.settings.ActivityHook;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
@@ -53,7 +54,8 @@ import app.morphe.extension.shared.ResourceUtils;
 public final class InstagramPreferenceStyle {
     static final long NAVIGATION_DRAG_DURATION_MS = 120L;
     private static final String TAG_TITLE = "piko_instagram_pref_title";
-    private static final String TAG_SUMMARY = "piko_instagram_pref_summary";
+    public static final String TAG_RISK_ICON = "piko_instagram_pref_risk_icon";
+    public static final String TAG_SUMMARY = "piko_instagram_pref_summary";
     private static final String TAG_TEXT_COLUMN = "piko_instagram_pref_text_column";
     private static final String TAG_RESULT_CATEGORY = "piko_instagram_search_result_category";
     private static final String TAG_RESULT_CATEGORY_ROW = "piko_instagram_search_result_category_row";
@@ -169,6 +171,32 @@ public final class InstagramPreferenceStyle {
         return UI.getThemedColour("igds_color_separator");
     }
 
+    private static ImageView createRiskIconView(Context context) {
+        ImageView riskIcon = new ImageView(context);
+        riskIcon.setTag(TAG_RISK_ICON);
+        riskIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        riskIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        riskIcon.setVisibility(View.GONE);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                dp(context, 20),
+                dp(context, 20)
+        );
+        params.setMarginEnd(dp(context, 8));
+        riskIcon.setLayoutParams(params);
+        return riskIcon;
+    }
+
+    private static TextView createTitleTextView(Context context) {
+        TextView title = new TextView(context);
+        title.setTag(TAG_TITLE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTextColor(primaryTextColor());
+        title.setIncludeFontPadding(true);
+        title.setSingleLine(false);
+        alignTextToLocaleStart(title);
+        return title;
+    }
+
     private static void alignTextToLocaleStart(TextView textView) {
         textView.setTextDirection(View.TEXT_DIRECTION_LOCALE);
         textView.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
@@ -222,13 +250,9 @@ public final class InstagramPreferenceStyle {
             ));
             row.setHighlightView(titleRow);
 
-            TextView title = new TextView(context);
-            title.setTag(TAG_TITLE);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-            title.setTextColor(primaryTextColor());
-            title.setIncludeFontPadding(true);
-            title.setSingleLine(false);
-            alignTextToLocaleStart(title);
+            titleRow.addView(createRiskIconView(context));
+
+            TextView title = createTitleTextView(context);
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                     0,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -272,16 +296,21 @@ public final class InstagramPreferenceStyle {
         textParams.setMarginEnd(dp(context, 14));
         row.addView(textColumn, textParams);
 
-        TextView title = new TextView(context);
-        title.setTag(TAG_TITLE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        title.setTextColor(primaryTextColor());
-        title.setIncludeFontPadding(true);
-        title.setSingleLine(false);
-        alignTextToLocaleStart(title);
-        textColumn.addView(title, new LinearLayout.LayoutParams(
+        LinearLayout titleRow = new LinearLayout(context);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        textColumn.addView(titleRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        titleRow.addView(createRiskIconView(context));
+
+        TextView title = createTitleTextView(context);
+        titleRow.addView(title, new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
         ));
 
         TextView summary = new TextView(context);
@@ -378,6 +407,23 @@ public final class InstagramPreferenceStyle {
         int titleColor = useNormalColors ? primaryTextColor() : disabledTextColor();
         int summaryColor = useNormalColors ? secondaryTextColor() : disabledTextColor();
 
+        boolean risky = AccountRiskWarnings.isRisky(preference);
+        int warningColor = AccountRiskWarnings.warningColor(UI.isDarkMode(), enabled);
+
+        ImageView riskIcon = view.findViewWithTag(TAG_RISK_ICON);
+        if (riskIcon != null) {
+            if (risky) {
+                riskIcon.setImageDrawable(new AccountRiskWarnings.WarningBadgeDrawable(
+                        warningColor,
+                        dp(context, 20)
+                ));
+                riskIcon.setVisibility(View.VISIBLE);
+            } else {
+                riskIcon.setImageDrawable(null);
+                riskIcon.setVisibility(View.GONE);
+            }
+        }
+
         if (title != null) {
             title.setText(preference.getTitle());
             title.setTextColor(titleColor);
@@ -385,11 +431,15 @@ public final class InstagramPreferenceStyle {
         }
 
         if (summary != null) {
-            CharSequence summaryText = preference.getSummary();
+            CharSequence summaryText = AccountRiskWarnings.formatSummary(
+                    preference.getSummary(),
+                    risky,
+                    warningColor
+            );
             boolean hasSummary = !TextUtils.isEmpty(summaryText);
+            summary.setTextColor(summaryColor);
             summary.setText(hasSummary ? summaryText : "");
             summary.setVisibility(hasSummary ? View.VISIBLE : View.GONE);
-            summary.setTextColor(summaryColor);
             summary.setEnabled(enabled);
             if (view instanceof PreferenceRow) {
                 ((PreferenceRow) view).setHasSummary(hasSummary);
@@ -426,6 +476,9 @@ public final class InstagramPreferenceStyle {
 
         Context context = view.getContext();
         TextView description = view.findViewWithTag(TAG_SUMMARY);
+        if (description != null) {
+            description.setMaxLines(AccountRiskWarnings.isRisky(preference) ? 4 : 2);
+        }
         View categoryRow = view.findViewWithTag(TAG_RESULT_CATEGORY_ROW);
         ImageView categoryIcon = view.findViewWithTag(TAG_RESULT_CATEGORY_ICON);
         TextView category = view.findViewWithTag(TAG_RESULT_CATEGORY);
