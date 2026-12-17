@@ -21,6 +21,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Handler;
@@ -67,6 +69,9 @@ public final class InstantsGalleryHelper {
      */
     private static volatile int sCameraSession;
     private static volatile int sPickId;
+    /** Identity the currently armed pending media was committed under. */
+    private static int sArmedSession = -1;
+    private static int sArmedPickId = -1;
     /** The picked image waiting for the next shutter press. */
     private static Bitmap sPendingBitmap;
 
@@ -167,9 +172,13 @@ public final class InstantsGalleryHelper {
             onCameraClosed();
             return;
         }
-        sCameraSession++;
-        sPickId++;
-        cameraOpen = true;
+        synchronized (InstantsGalleryHelper.class) {
+            sCameraSession++;
+            sPickId++;
+            cameraOpen = true;
+            sArmedSession = -1;
+            sArmedPickId = -1;
+        }
         Activity activity = activityRef.get();
         if (activity != null) cameraActivityRef = new WeakReference<>(activity);
         log("camera opened");
@@ -226,19 +235,25 @@ public final class InstantsGalleryHelper {
 
     /** The camera's view model was cleared: the camera screen is closing. */
     public static void onCameraClosed() {
-        sCameraSession++;
-        sPickId++;
-        cameraOpen = false;
+        final File videoFile;
+        final File videoSource;
+        synchronized (InstantsGalleryHelper.class) {
+            sCameraSession++;
+            sPickId++;
+            cameraOpen = false;
+            // A pick only belongs to its own camera session.
+            sVideoProcessing = false;
+            sPendingBitmap = null;
+            videoFile = sPendingVideoFile;
+            videoSource = sPendingVideoSource;
+            sPendingVideoFile = null;
+            sPendingVideoThumb = null;
+            sPendingVideoSource = null;
+            sArmedSession = -1;
+            sArmedPickId = -1;
+        }
         MAIN.removeCallbacks(VISIBILITY_TICK);
         log("camera closed");
-        // A pick only belongs to its own camera session.
-        sVideoProcessing = false;
-        sPendingBitmap = null;
-        final File videoFile = sPendingVideoFile;
-        final File videoSource = sPendingVideoSource;
-        sPendingVideoFile = null;
-        sPendingVideoThumb = null;
-        sPendingVideoSource = null;
         sFrameZoom = 1f;
         sFramePanX = 0f;
         sFramePanY = 0f;
@@ -442,9 +457,13 @@ public final class InstantsGalleryHelper {
      */
     /** Clears the pending pick and takes its preview away. */
     private static void clearPendingPick() {
-        sPickId++;
-        sVideoProcessing = false;
-        sPendingBitmap = null;
+        synchronized (InstantsGalleryHelper.class) {
+            sPickId++;
+            sVideoProcessing = false;
+            sPendingBitmap = null;
+            sArmedSession = -1;
+            sArmedPickId = -1;
+        }
         removePreviewOverlay();
         discardPendingVideoFiles();
         log("pick cleared from a camera button");
@@ -460,11 +479,15 @@ public final class InstantsGalleryHelper {
 
     /** Drops the pending video and deletes the temporary files it owned. */
     private static void discardPendingVideoFiles() {
-        File file = sPendingVideoFile;
-        File source = sPendingVideoSource;
-        sPendingVideoFile = null;
-        sPendingVideoSource = null;
-        sPendingVideoThumb = null;
+        final File file;
+        final File source;
+        synchronized (InstantsGalleryHelper.class) {
+            file = sPendingVideoFile;
+            source = sPendingVideoSource;
+            sPendingVideoFile = null;
+            sPendingVideoSource = null;
+            sPendingVideoThumb = null;
+        }
         deletePickedFile(file);
         if (source != null && !source.equals(file)) deletePickedFile(source);
     }
@@ -980,12 +1003,25 @@ public final class InstantsGalleryHelper {
                     log("picked image could not be decoded");
                     return;
                 }
-                if (!isCurrentPick(session, pickId)) {
-                    log("stale picked image ignored");
-                    return;
+                final File[] replacedVideos = new File[2];
+                synchronized (InstantsGalleryHelper.class) {
+                    if (!isCurrentPick(session, pickId)) {
+                        log("stale picked image ignored");
+                        return;
+                    }
+                    replacedVideos[0] = sPendingVideoFile;
+                    replacedVideos[1] = sPendingVideoSource;
+                    sPendingVideoFile = null;
+                    sPendingVideoSource = null;
+                    sPendingVideoThumb = null;
+                    sPendingBitmap = bitmap;
+                    sArmedSession = session;
+                    sArmedPickId = pickId;
                 }
-                discardPendingVideoFiles();
-                sPendingBitmap = bitmap;
+                deletePickedFile(replacedVideos[0]);
+                if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
+                    deletePickedFile(replacedVideos[1]);
+                }
                 log("picked image " + bitmap.getWidth() + "x" + bitmap.getHeight());
                 // Only an accepted new photo starts unframed; a rejected
                 // pick or a re-shown preview keeps the current framing.
@@ -1007,15 +1043,46 @@ public final class InstantsGalleryHelper {
 
     /** Longest side a picked image is decoded to (aspect kept). */
     private static final int MAX_IMAGE_SIDE = 1440;
+    /** Hard cap on the local cache copy of a picked video. */
+    private static final long MAX_PICK_VIDEO_BYTES = 256L * 1024 * 1024;
 
     /**
      * Copies a picked video into the app's cache and records its size, so the
      * capture pipeline can work from it like it works from a recording.
      */
+    /** Duration reported by the provider for a picked video, or 0 if unknown. */
+    private static long readUriDuration(Context context, Uri uri) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(context, uri);
+            return parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+        } catch (Throwable t) {
+            return 0L;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static void loadVideo(Context context, Uri uri, int session, int pickId) {
         File out = null;
         boolean committed = false;
         try {
+            long maxDuration = maxVideoDurationMs();
+            // Check duration before copying anything into the cache, so an
+            // over-long selection never writes its bytes to local storage.
+            long earlyDuration = readUriDuration(context, uri);
+            if (earlyDuration > maxDuration) {
+                log("picked video too long: " + earlyDuration + "ms (max " + maxDuration + ")");
+                showTooLongToast(context, maxDuration);
+                return;
+            }
+            if (!isCurrentPick(session, pickId)) {
+                log("stale picked video ignored");
+                return;
+            }
             // External cache keeps the file inspectable via adb while debugging.
             File base = context.getExternalCacheDir() != null
                     ? context.getExternalCacheDir()
@@ -1031,11 +1098,28 @@ public final class InstantsGalleryHelper {
                 if (in == null) throw new IllegalStateException("no stream for " + uri);
                 byte[] buffer = new byte[64 * 1024];
                 int read;
+                long copied = 0;
                 // -1 is the only end-of-stream marker: stopping on a short read
                 // would truncate the file and break playback.
                 while ((read = in.read(buffer)) != -1) {
+                    // Stop copying once the pick was cleared, replaced or the
+                    // camera closed, and cap what a provider can write.
+                    if (!isCurrentPick(session, pickId)) {
+                        log("copy aborted: pick no longer current");
+                        return;
+                    }
+                    copied += read;
+                    if (copied > MAX_PICK_VIDEO_BYTES) {
+                        log("picked video too large: " + copied + " bytes");
+                        showVideoTooLargeToast(context);
+                        return;
+                    }
                     os.write(buffer, 0, read);
                 }
+            }
+            if (!isCurrentPick(session, pickId)) {
+                log("copy aborted: pick no longer current");
+                return;
             }
 
             long durationMs = 0;
@@ -1051,6 +1135,9 @@ public final class InstantsGalleryHelper {
                 width = (int) parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
                 height = (int) parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
                 thumb = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (thumb == null) {
+                    thumb = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST);
+                }
             } finally {
                 try {
                     retriever.release();
@@ -1058,7 +1145,6 @@ public final class InstantsGalleryHelper {
                 }
             }
 
-            long maxDuration = maxVideoDurationMs();
             if (durationMs > maxDuration) {
                 log("picked video too long: " + durationMs + "ms (max " + maxDuration + ")");
                 showTooLongToast(context, maxDuration);
@@ -1068,22 +1154,42 @@ public final class InstantsGalleryHelper {
                 log("stale picked video ignored");
                 return;
             }
+            if (thumb == null) {
+                // An armed video must always have a visible preview.
+                log("video frame unavailable; pick rejected");
+                showVideoUnusableToast(context);
+                return;
+            }
 
             // Instagram's instant pipeline is built for its own H.264
             // recordings; HEVC/AV1 sources upload as corrupted frames. Convert
-            // anything that is not H.264 before handing it over.
+            // any track that is not H.264 before handing it over.
             String codec = probeCodec(out);
-            boolean needsTranscode = !"avc1".equals(codec) && !"avc3".equals(codec);
+            boolean needsTranscode = !MediaFormat.MIMETYPE_VIDEO_AVC.equals(codec);
             if (needsTranscode) {
                 // New selection accepted: from here it replaces the previous
                 // one, and until conversion finishes only the loading state is
                 // active (the shutter is blocked, no pending file is usable).
-                discardPendingVideoFiles();
-                sPendingBitmap = null;
-                sPendingVideoThumb = thumb;
-                sPendingVideoSource = null;
-                sPendingVideoFile = null;
-                sVideoProcessing = true;
+                final File[] replacedVideos = new File[2];
+                synchronized (InstantsGalleryHelper.class) {
+                    if (!isCurrentPick(session, pickId)) {
+                        log("stale picked video ignored");
+                        return;
+                    }
+                    replacedVideos[0] = sPendingVideoFile;
+                    replacedVideos[1] = sPendingVideoSource;
+                    sPendingVideoFile = null;
+                    sPendingVideoSource = null;
+                    sPendingBitmap = null;
+                    sPendingVideoThumb = thumb;
+                    sArmedSession = -1;
+                    sArmedPickId = -1;
+                    sVideoProcessing = true;
+                }
+                deletePickedFile(replacedVideos[0]);
+                if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
+                    deletePickedFile(replacedVideos[1]);
+                }
                 MAIN.post(() -> {
                     if (isCurrentPick(session, pickId)) showPreviewOverlay();
                 });
@@ -1109,32 +1215,49 @@ public final class InstantsGalleryHelper {
                     // Never arm the unconverted source: it uploads corrupted.
                     deletePickedFile(converted);
                     log("video conversion failed; pick ignored");
+                    synchronized (InstantsGalleryHelper.class) {
+                        if (isCurrentPick(session, pickId)) {
+                            sVideoProcessing = false;
+                            sArmedSession = -1;
+                            sArmedPickId = -1;
+                        }
+                    }
                     if (isCurrentPick(session, pickId)) {
-                        sVideoProcessing = false;
                         discardPendingVideoFiles();
                         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
                     }
                     showConvertFailedToast(context);
                     return;
                 }
-            } else {
-                discardPendingVideoFiles();
-                sPendingBitmap = null;
             }
 
-            if (!isCurrentPick(session, pickId)) {
-                log("stale picked video ignored before commit");
-                return;
-            }
             // Ready: preview, pending file and dimensions become active together.
-            sPendingVideoThumb = thumb;
-            sPendingVideoRotation = readRotation(out);
-            sPendingVideoW = width;
-            sPendingVideoH = height;
-            sPendingVideoFile = out;
-            sPendingVideoSource = out;
-            sVideoProcessing = false;
-            committed = true;
+            final String finalRotation = readRotation(out);
+            final File[] staleVideos = new File[2];
+            synchronized (InstantsGalleryHelper.class) {
+                if (!isCurrentPick(session, pickId)) {
+                    log("stale picked video ignored before commit");
+                    return;
+                }
+                staleVideos[0] = sPendingVideoFile;
+                staleVideos[1] = sPendingVideoSource;
+                sPendingBitmap = null;
+                sPendingVideoThumb = thumb;
+                sPendingVideoRotation = finalRotation;
+                sPendingVideoW = width;
+                sPendingVideoH = height;
+                sPendingVideoFile = out;
+                sPendingVideoSource = out;
+                sVideoProcessing = false;
+                sArmedSession = session;
+                sArmedPickId = pickId;
+                committed = true;
+            }
+            if (staleVideos[0] != null && !staleVideos[0].equals(out)) deletePickedFile(staleVideos[0]);
+            if (staleVideos[1] != null && !staleVideos[1].equals(out)
+                    && !staleVideos[1].equals(staleVideos[0])) {
+                deletePickedFile(staleVideos[1]);
+            }
             MAIN.post(() -> {
                 if (!isCurrentPick(session, pickId)) return;
                 if (needsTranscode) removePreviewOverlay();
@@ -1145,8 +1268,14 @@ public final class InstantsGalleryHelper {
                     + " codec=" + codec);
         } catch (Throwable t) {
             log("video load failed", t);
+            synchronized (InstantsGalleryHelper.class) {
+                if (isCurrentPick(session, pickId)) {
+                    sVideoProcessing = false;
+                    sArmedSession = -1;
+                    sArmedPickId = -1;
+                }
+            }
             if (isCurrentPick(session, pickId)) {
-                sVideoProcessing = false;
                 discardPendingVideoFiles();
                 MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
             }
@@ -1155,6 +1284,30 @@ public final class InstantsGalleryHelper {
             // committed video is now owned by the pending pick lifecycle.
             if (!committed) deletePickedFile(out);
         }
+    }
+
+    private static void showVideoTooLargeToast(final Context context) {
+        showToastFor(context, "piko_instants_video_too_large",
+                "This video is too large to upload as an Instant. Pick another video.");
+    }
+
+    private static void showVideoUnusableToast(final Context context) {
+        showToastFor(context, "piko_instants_video_unusable",
+                "Couldn't read this video. Pick another video.");
+    }
+
+    private static void showToastFor(final Context context, final String stringName,
+                                     final String fallback) {
+        MAIN.post(() -> {
+            try {
+                int id = resolveId(stringName, "string");
+                String message = id != 0 ? context.getString(id) : fallback;
+                android.widget.Toast.makeText(context.getApplicationContext(), message,
+                        android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable t) {
+                log("toast failed", t);
+            }
+        });
     }
 
     private static void showConvertFailedToast(final Context context) {
@@ -1195,8 +1348,12 @@ public final class InstantsGalleryHelper {
     /** 6.5s by default; up to 60s when the Melo setting allows long Instants. */
     private static long maxVideoDurationMs() {
         try {
-            if (app.morphe.extension.crimera.sharedPreference.SharedPref.getBooleanPref(
-                    app.morphe.extension.instagram.settings.Settings.INSTANTS_ALLOW_LONG_VIDEOS)) {
+            Context context = appContext();
+            if (context != null
+                    && app.morphe.extension.crimera.sharedPreference.SharedPref.getBooleanPref(
+                            app.morphe.extension.instagram.settings.Settings.INSTANTS_ALLOW_LONG_VIDEOS)
+                    && app.morphe.extension.instagram.settings.preference.Helper
+                            .isInstantsLongAcknowledged(context)) {
                 return MAX_VIDEO_DURATION_LONG_MS;
             }
         } catch (Throwable ignored) {
@@ -1239,41 +1396,24 @@ public final class InstantsGalleryHelper {
         }
     }
 
-    /** The video codec fourcc found in the file header (avc1/hvc1/...). */
+    /** MIME type of the first video track, e.g. "video/avc" or "video/hevc". */
     private static String probeCodec(File file) {
-        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
-            byte[] head = new byte[128 * 1024];
-            int total = 0;
-            int read;
-            while (total < head.length && (read = in.read(head, total, head.length - total)) > 0) {
-                total += read;
-            }
-            String raw = new String(head, 0, total, java.nio.charset.StandardCharsets.ISO_8859_1);
-            String[] codecs = {"avc1", "avc3", "hvc1", "hev1", "vp09", "av01", "mp4v"};
-            for (String codec : codecs) {
-                if (raw.contains(codec)) return codec;
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(file.getAbsolutePath());
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) return mime;
             }
         } catch (Throwable ignored) {
+        } finally {
+            try {
+                extractor.release();
+            } catch (Throwable ignored) {
+            }
         }
         return "unknown";
-    }
-
-    /** True when the moov atom precedes the media data (streamable layout). */
-    private static boolean hasMoovFront(File file) {
-        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
-            byte[] head = new byte[256 * 1024];
-            int total = 0;
-            int read;
-            while (total < head.length && (read = in.read(head, total, head.length - total)) > 0) {
-                total += read;
-            }
-            String raw = new String(head, 0, total, java.nio.charset.StandardCharsets.ISO_8859_1);
-            int moov = raw.indexOf("moov");
-            int mdat = raw.indexOf("mdat");
-            return moov >= 0 && (mdat < 0 || moov < mdat);
-        } catch (Throwable ignored) {
-        }
-        return false;
     }
 
     private static long parseLong(String value) {
@@ -1293,6 +1433,10 @@ public final class InstantsGalleryHelper {
     public static synchronized File substituteVideo(File recording, int reportedA, int reportedB) {
         sVideoSizeApplied = false;
         if (!galleryUploadEnabled() || sVideoProcessing) return recording;
+        if (sArmedSession != sCameraSession || sArmedPickId != sPickId || !cameraOpen) {
+            log("ignoring cleared or stale video pick");
+            return recording;
+        }
         File replacement = sPendingVideoFile;
         if (replacement == null || !replacement.exists()) return recording;
 
@@ -1321,6 +1465,8 @@ public final class InstantsGalleryHelper {
         sPendingVideoFile = null;
         sPendingVideoThumb = null;
         sPendingVideoSource = null;
+        sArmedSession = -1;
+        sArmedPickId = -1;
         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
         return replacement;
     }
@@ -1394,6 +1540,14 @@ public final class InstantsGalleryHelper {
                 case android.media.ExifInterface.ORIENTATION_ROTATE_270: matrix.postRotate(270); break;
                 case android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL: matrix.postScale(-1, 1); break;
                 case android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL: matrix.postScale(1, -1); break;
+                case android.media.ExifInterface.ORIENTATION_TRANSPOSE:
+                    matrix.postRotate(90);
+                    matrix.postScale(-1, 1);
+                    break;
+                case android.media.ExifInterface.ORIENTATION_TRANSVERSE:
+                    matrix.postRotate(-90);
+                    matrix.postScale(-1, 1);
+                    break;
                 default: return bitmap;
             }
             Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
@@ -1417,16 +1571,24 @@ public final class InstantsGalleryHelper {
      */
     public static synchronized Bitmap substituteCaptured(Bitmap original) {
         if (!galleryUploadEnabled() || sVideoProcessing) return original;
+        if (sArmedSession != sCameraSession || sArmedPickId != sPickId || !cameraOpen) {
+            log("ignoring cleared or stale photo pick");
+            return original;
+        }
         Bitmap source = sPendingBitmap;
         if (source == null || source.isRecycled()) return original;
         Bitmap result = cropToFraming(source);
-        if (result == null) result = source.copy(Bitmap.Config.ARGB_8888, true);
         sPickId++;
         sPendingBitmap = null;
         sPendingVideoThumb = null;
+        sPendingVideoFile = null;
+        sPendingVideoSource = null;
+        sArmedSession = -1;
+        sArmedPickId = -1;
         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
         if (result == null) {
-            log("photo substitution failed; using the camera image");
+            // Never hand an uncropped gallery photo to the capture callback.
+            log("framing crop failed; using the camera image");
             return original;
         }
         log("photo substituted " + result.getWidth() + "x" + result.getHeight()

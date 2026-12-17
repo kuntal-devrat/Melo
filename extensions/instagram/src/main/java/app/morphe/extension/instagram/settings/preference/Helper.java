@@ -240,6 +240,11 @@ public class Helper {
                         return false;
                     }
                     saved = SharedPref.setBooleanPref(key, val);
+                    if (saved && Settings.INSTANTS_ALLOW_LONG_VIDEOS.key.equals(key) && !val) {
+                        // Turning the risk-bearing mode off withdraws the warning
+                        // acknowledgment too; enabling again asks for it anew.
+                        setInstantsLongAcknowledged(context, false);
+                    }
                 } else if (newValClass.equals("String")) {
                     String val = (String) newValue;
                     if(key.contains("_")) {
@@ -286,6 +291,36 @@ public class Helper {
                 .show();
     }
 
+    private static final String INSTANTS_ACK_PREFS = "melo_instants_risk";
+    private static final String INSTANTS_LONG_ACK_KEY = "instants_long_videos";
+
+    /** Whether the user personally accepted the long-Instants account-risk warning. */
+    public static boolean isInstantsLongAcknowledged(Context context) {
+        try {
+            return context.getSharedPreferences(INSTANTS_ACK_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(INSTANTS_LONG_ACK_KEY, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void setInstantsLongAcknowledged(Context context, boolean acknowledged) {
+        try {
+            context.getSharedPreferences(INSTANTS_ACK_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(INSTANTS_LONG_ACK_KEY, acknowledged).commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Clears any stored acknowledgment (used when settings are restored). */
+    public static void clearInstantsLongAcknowledged(Context context) {
+        try {
+            context.getSharedPreferences(INSTANTS_ACK_PREFS, Context.MODE_PRIVATE)
+                    .edit().clear().commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void confirmEnableInstantsLongVideos(Preference preference, Object previousValue) {
         new AlertDialog.Builder(InstagramPreferenceStyle.dialogContext(context))
                 .setTitle(str("piko_instants_long_risk_warning_title"))
@@ -294,6 +329,7 @@ public class Helper {
                 .setPositiveButton(str("piko_instants_long_risk_enable"), (dialog, which) -> {
                     String key = Settings.INSTANTS_ALLOW_LONG_VIDEOS.key;
                     if (SharedPref.setBooleanPref(key, true)) {
+                        setInstantsLongAcknowledged(context, true);
                         SettingsRestart.markChanged(key, previousValue, Boolean.TRUE);
                         if (preference instanceof SwitchPreference) {
                             ((SwitchPreference) preference).setChecked(true);

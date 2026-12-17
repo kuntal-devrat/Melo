@@ -621,6 +621,8 @@
     <string name="piko_instants_video_processing">Preparing video…</string>
     <string name="piko_instants_video_too_long">Video is longer than the %1$s second Instants limit. Your previous selection was kept.</string>
     <string name="piko_instants_video_convert_failed">Couldn\'t convert this video to a supported format. Pick another video.</string>
+    <string name="piko_instants_video_unusable">Couldn\'t read this video. Pick another video.</string>
+    <string name="piko_instants_video_too_large">This video is too large to upload as an Instant. Pick another video.</string>
     <string name="piko_instants_allow_long_videos">Allow long Instants</string>
     <string name="piko_instants_allow_long_videos_desc">Let picked gallery videos run longer than Instagram\'s 6.5 second Instant limit (up to 60 seconds).</string>
     <string name="piko_instants_long_risk_warning_title">Account risk warning</string>
