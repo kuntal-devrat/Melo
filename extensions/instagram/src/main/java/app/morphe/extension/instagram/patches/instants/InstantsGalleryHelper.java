@@ -258,6 +258,7 @@ public final class InstantsGalleryHelper {
         sFramePanX = 0f;
         sFramePanY = 0f;
         removeGalleryButton();
+        refreshGalleryButtonState();
         MAIN.post(() -> {
             removePreviewOverlay();
             deletePickedFile(videoFile);
@@ -312,6 +313,7 @@ public final class InstantsGalleryHelper {
             View existing = root.findViewById(BUTTON_ID);
             if (existing instanceof ImageButton) {
                 button = (ImageButton) existing;
+                refreshGalleryButtonState();
                 return;
             }
             // The button lives on the top layer (content root) and is placed at
@@ -367,11 +369,26 @@ public final class InstantsGalleryHelper {
                 }
             };
             root.addOnLayoutChangeListener(layoutListener);
+            refreshGalleryButtonState();
             log("gallery button added in the header");
         });
     }
 
     private static View.OnLayoutChangeListener layoutListener;
+
+    /**
+     * Dims and disables the header gallery button while the picker cannot be
+     * used (a picked video is being prepared), so the blocked state is visible.
+     */
+    private static void refreshGalleryButtonState() {
+        MAIN.post(() -> {
+            ImageButton b = button;
+            if (b == null) return;
+            boolean enabled = galleryUploadEnabled() && !sVideoProcessing;
+            b.setEnabled(enabled);
+            b.setAlpha(enabled ? 1f : 0.4f);
+        });
+    }
 
     /**
      * Places the button in the header row as a sibling of the archive button:
@@ -466,6 +483,7 @@ public final class InstantsGalleryHelper {
         }
         removePreviewOverlay();
         discardPendingVideoFiles();
+        refreshGalleryButtonState();
         log("pick cleared from a camera button");
     }
 
@@ -616,6 +634,16 @@ public final class InstantsGalleryHelper {
                     tlp.leftMargin = Math.max(0, cutCx - dp(activity, 70));
                     tlp.topMargin = cutCy + dp(activity, 28);
                     root.addView(label, tlp);
+
+                    // A light segment circles the viewfinder outline while the
+                    // picked video is being prepared.
+                    InstantsBorderProgress border = new InstantsBorderProgress(activity);
+                    border.setTag(PREVIEW_TAG);
+                    FrameLayout.LayoutParams borderLp =
+                            new FrameLayout.LayoutParams(cut[2], cut[2]);
+                    borderLp.leftMargin = contRect.left - rootPos[0] + cut[0];
+                    borderLp.topMargin = contRect.top - rootPos[1] + cut[1];
+                    root.addView(border, borderLp);
                 }
             }
         }
@@ -1186,6 +1214,7 @@ public final class InstantsGalleryHelper {
                     sArmedPickId = -1;
                     sVideoProcessing = true;
                 }
+                refreshGalleryButtonState();
                 deletePickedFile(replacedVideos[0]);
                 if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
                     deletePickedFile(replacedVideos[1]);
@@ -1222,6 +1251,7 @@ public final class InstantsGalleryHelper {
                             sArmedPickId = -1;
                         }
                     }
+                    refreshGalleryButtonState();
                     if (isCurrentPick(session, pickId)) {
                         discardPendingVideoFiles();
                         MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
@@ -1253,6 +1283,7 @@ public final class InstantsGalleryHelper {
                 sArmedPickId = pickId;
                 committed = true;
             }
+            refreshGalleryButtonState();
             if (staleVideos[0] != null && !staleVideos[0].equals(out)) deletePickedFile(staleVideos[0]);
             if (staleVideos[1] != null && !staleVideos[1].equals(out)
                     && !staleVideos[1].equals(staleVideos[0])) {
@@ -1275,6 +1306,7 @@ public final class InstantsGalleryHelper {
                     sArmedPickId = -1;
                 }
             }
+            refreshGalleryButtonState();
             if (isCurrentPick(session, pickId)) {
                 discardPendingVideoFiles();
                 MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
