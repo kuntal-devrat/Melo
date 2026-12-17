@@ -867,13 +867,16 @@ public final class InstantsGalleryHelper {
     }
 
     public static void handlePickedUri(final Context context, final Uri uri) {
-        if (sVideoProcessing) {
-            log("pick ignored: video conversion in progress");
-            return;
+        final int session;
+        final int attemptId;
+        synchronized (InstantsGalleryHelper.class) {
+            if (sVideoProcessing) {
+                log("pick ignored: video conversion in progress");
+                return;
+            }
+            session = sCameraSession;
+            attemptId = ++sAttemptId;
         }
-        final int session = sCameraSession;
-
-        final int attemptId = ++sAttemptId;
         new Thread(() -> {
             try {
                 if (!isCurrentAttempt(session, attemptId)) return;
@@ -888,6 +891,7 @@ public final class InstantsGalleryHelper {
                     return;
                 }
                 final File[] replacedVideos = new File[2];
+                final int acceptedPickId;
                 synchronized (InstantsGalleryHelper.class) {
                     if (!isCurrentAttempt(session, attemptId)) {
                         log("stale picked image ignored");
@@ -901,8 +905,9 @@ public final class InstantsGalleryHelper {
                     sPendingBitmap = bitmap;
 
                     sPickId++;
+                    acceptedPickId = sPickId;
                     sArmedSession = session;
-                    sArmedPickId = sPickId;
+                    sArmedPickId = acceptedPickId;
                 }
                 deletePickedFile(replacedVideos[0]);
                 if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
@@ -911,7 +916,7 @@ public final class InstantsGalleryHelper {
                 log("picked image " + bitmap.getWidth() + "x" + bitmap.getHeight());
 
                 MAIN.post(() -> {
-                    if (!isCurrentAttempt(session, attemptId)) return;
+                    if (!isAcceptedSelectionActive(session, acceptedPickId)) return;
                     resetFraming();
                     showPreviewOverlay();
                 });
@@ -923,6 +928,11 @@ public final class InstantsGalleryHelper {
 
     private static boolean isCurrentAttempt(int session, int attemptId) {
         return cameraOpen && sCameraSession == session && sAttemptId == attemptId;
+    }
+
+    private static boolean isAcceptedSelectionActive(int session, int pickId) {
+        return cameraOpen && sCameraSession == session
+                && sPickId == pickId && sArmedSession == session && sArmedPickId == pickId;
     }
 
     private static final int MAX_IMAGE_SIDE = 1440;
@@ -948,19 +958,17 @@ public final class InstantsGalleryHelper {
     private static void loadVideo(Context context, Uri uri, int session, int attemptId) {
         File out = null;
         boolean committed = false;
-
-        boolean accepted = false;
+        boolean processingStarted = false;
         try {
+            if (!isCurrentAttempt(session, attemptId)) {
+                log("stale picked video ignored");
+                return;
+            }
             long maxDuration = maxVideoDurationMs();
-
             long earlyDuration = readUriDuration(context, uri);
             if (earlyDuration > maxDuration) {
                 log("picked video too long: " + earlyDuration + "ms (max " + maxDuration + ")");
-                showTooLongToast(context, maxDuration);
-                return;
-            }
-            if (!isCurrentAttempt(session, attemptId)) {
-                log("stale picked video ignored");
+                showTooLongToast(context, maxDuration, session, attemptId);
                 return;
             }
 
@@ -981,7 +989,6 @@ public final class InstantsGalleryHelper {
                 long copied = 0;
 
                 while ((read = in.read(buffer)) != -1) {
-
                     if (!isCurrentAttempt(session, attemptId)) {
                         log("copy aborted: pick no longer current");
                         return;
@@ -1022,17 +1029,16 @@ public final class InstantsGalleryHelper {
                 }
             }
 
-            if (durationMs > maxDuration) {
-                log("picked video too long: " + durationMs + "ms (max " + maxDuration + ")");
-                showTooLongToast(context, maxDuration);
-                return;
-            }
             if (!isCurrentAttempt(session, attemptId)) {
                 log("stale picked video ignored");
                 return;
             }
+            if (durationMs > maxDuration) {
+                log("picked video too long: " + durationMs + "ms (max " + maxDuration + ")");
+                showTooLongToast(context, maxDuration, session, attemptId);
+                return;
+            }
             if (thumb == null) {
-
                 log("video frame unavailable; pick rejected");
                 showVideoUnusableToast(context);
                 return;
@@ -1041,31 +1047,17 @@ public final class InstantsGalleryHelper {
             String codec = probeCodec(out);
             boolean needsTranscode = !MediaFormat.MIMETYPE_VIDEO_AVC.equals(codec);
             if (needsTranscode) {
-
-                final File[] replacedVideos = new File[2];
                 synchronized (InstantsGalleryHelper.class) {
                     if (!isCurrentAttempt(session, attemptId)) {
                         log("stale picked video ignored");
                         return;
                     }
-                    replacedVideos[0] = sPendingVideoFile;
-                    replacedVideos[1] = sPendingVideoSource;
-                    sPendingVideoFile = null;
-                    sPendingVideoSource = null;
-                    sPendingBitmap = null;
-                    sPendingVideoThumb = thumb;
-
-                    sPickId++;
-                    sArmedSession = -1;
-                    sArmedPickId = -1;
+                    // Keep the previous accepted selection (and its framing)
+                    // untouched until this conversion succeeds.
                     sVideoProcessing = true;
                 }
-                accepted = true;
+                processingStarted = true;
                 refreshGalleryButtonState();
-                deletePickedFile(replacedVideos[0]);
-                if (replacedVideos[1] != null && !replacedVideos[1].equals(replacedVideos[0])) {
-                    deletePickedFile(replacedVideos[1]);
-                }
                 MAIN.post(() -> {
                     if (isCurrentAttempt(session, attemptId)) showPreviewOverlay();
                 });
@@ -1087,28 +1079,27 @@ public final class InstantsGalleryHelper {
                     }
                     codec = "h264-transcoded";
                 } else {
-
                     deletePickedFile(converted);
                     log("video conversion failed; pick ignored");
                     synchronized (InstantsGalleryHelper.class) {
-                        if (isCurrentAttempt(session, attemptId) && accepted) {
+                        if (isCurrentAttempt(session, attemptId)) {
                             sVideoProcessing = false;
-                            sArmedSession = -1;
-                            sArmedPickId = -1;
                         }
                     }
                     refreshGalleryButtonState();
-                    if (isCurrentAttempt(session, attemptId) && accepted) {
-                        discardPendingVideoFiles();
-                        MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
-                    }
-                    showConvertFailedToast(context);
+                    MAIN.post(() -> {
+                        if (!isCurrentAttempt(session, attemptId)) return;
+                        removePreviewOverlay();
+                        showPreviewOverlay();
+                    });
+                    showConvertFailedToast(context, session, attemptId);
                     return;
                 }
             }
 
             final String finalRotation = readRotation(out);
             final File[] staleVideos = new File[2];
+            final int acceptedPickId;
             synchronized (InstantsGalleryHelper.class) {
                 if (!isCurrentAttempt(session, attemptId)) {
                     log("stale picked video ignored before commit");
@@ -1124,13 +1115,10 @@ public final class InstantsGalleryHelper {
                 sPendingVideoFile = out;
                 sPendingVideoSource = out;
                 sVideoProcessing = false;
-                if (!needsTranscode) {
-
-                    sPickId++;
-                }
+                sPickId++;
+                acceptedPickId = sPickId;
                 sArmedSession = session;
-                sArmedPickId = sPickId;
-                accepted = true;
+                sArmedPickId = acceptedPickId;
                 committed = true;
             }
             refreshGalleryButtonState();
@@ -1140,7 +1128,7 @@ public final class InstantsGalleryHelper {
                 deletePickedFile(staleVideos[1]);
             }
             MAIN.post(() -> {
-                if (!isCurrentAttempt(session, attemptId)) return;
+                if (!isAcceptedSelectionActive(session, acceptedPickId)) return;
                 if (needsTranscode) removePreviewOverlay();
                 showPreviewOverlay();
             });
@@ -1149,17 +1137,20 @@ public final class InstantsGalleryHelper {
                     + " codec=" + codec);
         } catch (Throwable t) {
             log("video load failed", t);
-            synchronized (InstantsGalleryHelper.class) {
-                if (isCurrentAttempt(session, attemptId) && accepted) {
-                    sVideoProcessing = false;
-                    sArmedSession = -1;
-                    sArmedPickId = -1;
+            if (!committed) {
+                synchronized (InstantsGalleryHelper.class) {
+                    if (isCurrentAttempt(session, attemptId) && processingStarted) {
+                        sVideoProcessing = false;
+                    }
                 }
-            }
-            refreshGalleryButtonState();
-            if (isCurrentAttempt(session, attemptId) && accepted) {
-                discardPendingVideoFiles();
-                MAIN.post(InstantsGalleryHelper::removePreviewOverlay);
+                refreshGalleryButtonState();
+                if (processingStarted && isCurrentAttempt(session, attemptId)) {
+                    MAIN.post(() -> {
+                        if (!isCurrentAttempt(session, attemptId)) return;
+                        removePreviewOverlay();
+                        showPreviewOverlay();
+                    });
+                }
             }
         } finally {
 
@@ -1191,8 +1182,10 @@ public final class InstantsGalleryHelper {
         });
     }
 
-    private static void showConvertFailedToast(final Context context) {
+    private static void showConvertFailedToast(final Context context, final int session,
+                                               final int attemptId) {
         MAIN.post(() -> {
+            if (!isCurrentAttempt(session, attemptId)) return;
             try {
                 int id = resolveId("piko_instants_video_convert_failed", "string");
                 String message = id != 0
@@ -1206,11 +1199,13 @@ public final class InstantsGalleryHelper {
         });
     }
 
-    private static void showTooLongToast(final Context context, final long limitMs) {
+    private static void showTooLongToast(final Context context, final long limitMs,
+                                         final int session, final int attemptId) {
         final String limit = limitMs % 1000 == 0
                 ? String.valueOf(limitMs / 1000)
                 : String.format(java.util.Locale.US, "%.1f", limitMs / 1000.0);
         MAIN.post(() -> {
+            if (!isCurrentAttempt(session, attemptId)) return;
             try {
                 int id = resolveId("piko_instants_video_too_long", "string");
                 String message = id != 0
