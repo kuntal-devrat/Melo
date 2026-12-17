@@ -663,6 +663,22 @@
     <string name="piko_filter_story_maximum_item_count_desc">Stories having more than x items will be hidden</string>
 
     <!-- Save Instants -->
+    <string name="piko_instants_gallery_desc">Open gallery</string>
+    <string name="piko_instants_gallery_upload">Upload instants from gallery</string>
+    <string name="piko_instants_gallery_upload_desc">Adds a gallery button to the Instants camera so you can pick a photo or video and post it as an instant</string>
+    <string name="piko_instants_confirm_before_send">Confirm before sending Instants</string>
+    <string name="piko_instants_confirm_before_send_desc">Preview captured camera photos and show a Cancel button before sending.</string>
+    <string name="piko_instants_cancel">Cancel</string>
+    <string name="piko_instants_video_preparing">Preparing video…</string>
+    <string name="piko_instants_video_too_long">Video is longer than the %1$s second Instants limit. Your previous selection was kept.</string>
+    <string name="piko_instants_video_convert_failed">Couldn\'t convert this video to a supported format. Pick another video.</string>
+    <string name="piko_instants_video_unusable">Couldn\'t read this video. Pick another video.</string>
+    <string name="piko_instants_video_too_large">This video is too large to upload as an Instant. Pick another video.</string>
+    <string name="piko_instants_allow_long_videos">Allow long Instants</string>
+    <string name="piko_instants_allow_long_videos_desc">Let picked gallery videos run longer than Instagram\'s 6.5 second Instant limit (up to 60 seconds).</string>
+    <string name="piko_instants_long_risk_warning_title">Account risk warning</string>
+    <string name="piko_instants_long_risk_warning_message">Instants are designed for clips up to 6.5 seconds. Sending longer videos goes beyond what the format supports — Instagram\'s server-side checks may reject the media or flag or restrict the account.\n\nUse this feature at your own risk (testing on a secondary account is recommended).</string>
+    <string name="piko_instants_long_risk_enable">Enable anyway</string>
     <string name="piko_instants_download">Save Instants</string>
     <string name="piko_instants_download_desc">Capture view-once Instants as you view them, so you can re-view and download them later from “View saved Instants”.</string>
     <string name="piko_view_saved_instants">View saved Instants</string>

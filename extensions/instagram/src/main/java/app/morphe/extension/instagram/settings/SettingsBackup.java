@@ -161,6 +161,7 @@ public final class SettingsBackup {
             finishPendingFlagRestore(context);
         }
         if (!editor.commit()) throw new IOException("Could not save settings");
+        app.morphe.extension.instagram.settings.preference.Helper.clearInstantsLongAcknowledged(context);
         finishPendingFlagRestore(context);
     }
 

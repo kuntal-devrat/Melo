@@ -46,6 +46,9 @@ public class Settings {
     public static final BooleanSetting VIEW_DM_ANONYMOUSLY = new BooleanSetting("view_dm_anonymously", false, NOT_REQUIRED);
     public static final BooleanSetting MARK_AS_READ_AFTER_REPLY = new BooleanSetting("mark_as_read_after_reply", false, NOT_REQUIRED);
     public static final BooleanSetting INSTANTS_DOWNLOAD = new BooleanSetting("instants_download", false, NOT_REQUIRED);
+    public static final BooleanSetting INSTANTS_GALLERY_UPLOAD = new BooleanSetting("instants_gallery_upload", false, NOT_REQUIRED);
+    public static final BooleanSetting INSTANTS_CONFIRM_BEFORE_SEND = new BooleanSetting("instants_confirm_before_send", false, NOT_REQUIRED);
+    public static final BooleanSetting INSTANTS_ALLOW_LONG_VIDEOS = new BooleanSetting("instants_allow_long_videos", false, NOT_REQUIRED);
     public static final BooleanSetting SAVE_DELETED_MESSAGES = new BooleanSetting("save_deleted_messages", false, NOT_REQUIRED);
     public static final BooleanSetting SHOW_DELETED_MESSAGES_IN_CHAT = new BooleanSetting("show_deleted_messages_in_chat", false, NOT_REQUIRED);
     public static final BooleanSetting DISABLE_STORIES = new BooleanSetting("disable_stories", false, REQUIRED);

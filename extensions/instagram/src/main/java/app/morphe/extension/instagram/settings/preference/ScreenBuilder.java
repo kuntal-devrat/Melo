@@ -1377,6 +1377,37 @@ public class ScreenBuilder {
                     )
             );
         }
+        if (SettingsStatus.instantsGallery) {
+            // Restored backups must not bypass the account-risk acknowledgment.
+            if (SharedPref.getBooleanPref(Settings.INSTANTS_ALLOW_LONG_VIDEOS)
+                    && !Helper.isInstantsLongAcknowledged(context)) {
+                SharedPref.setBooleanPref(Settings.INSTANTS_ALLOW_LONG_VIDEOS.key, false);
+            }
+            addPreference(
+                    helper.switchPreference(
+                            str("piko_instants_gallery_upload"),
+                            str("piko_instants_gallery_upload_desc"),
+                            Settings.INSTANTS_GALLERY_UPLOAD
+                    )
+            );
+            addPreference(
+                    helper.switchPreference(
+                            str("piko_instants_confirm_before_send"),
+                            str("piko_instants_confirm_before_send_desc"),
+                            Settings.INSTANTS_CONFIRM_BEFORE_SEND
+                    )
+            );
+            addPreference(
+                    helper.availableWhen(
+                            helper.switchPreference(
+                                    str("piko_instants_allow_long_videos"),
+                                    str("piko_instants_allow_long_videos_desc"),
+                                    Settings.INSTANTS_ALLOW_LONG_VIDEOS
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_GALLERY_UPLOAD)
+                    )
+            );
+        }
     }
 
     public void buildDownloadSection() {
@@ -1808,7 +1839,7 @@ public class ScreenBuilder {
             addHomeCategory(Constants.PIKO_FRAGMENT_STORY);
         }
 
-        if (SettingsStatus.instantsDownload){
+        if (SettingsStatus.instantsDownload || SettingsStatus.instantsGallery){
             addHomeCategory(Constants.PIKO_FRAGMENT_INSTANTS);
         }
 
