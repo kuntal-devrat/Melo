@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.7
+
+#### New Features
+- **Upload instants from gallery** (`Melo Settings > Instants`): pick photos or videos from the system gallery in the Instants camera with pinch-to-zoom & pan framing, H.264 auto-transcoding, dimmed viewfinder preparing spinner, circular Cancel button, **Confirm before sending Instants** option, and **Allow long Instants** toggle (enabled by default when patching; fixes `#2`)
+- **Material You dynamic seed color picker** (`Melo Settings > Appearance > Material You`): full Material Color Utilities tonal palette with custom hue/saturation/brightness controls, independent light/dark mode seeds, and white light-mode background option
+- **Saved Posts shortcut & Reels Long-Press Menu Hider**: quick Saved tab/shortcut customization and cleaner Reels long-press menu control
+
+#### Bug Fixes & Improvements
+- **Experimental Liquid Glass Suite & Sheet Polish**: frosted header buttons, Explore glass search bar, Story viewer glass toolbar & ambient edge light, DM thread blur & top clearance, dialog glass styling, and multi-list/Card sheet handling
+- **Reopened Comments sheet**: restored comment mounting across both Liquid Glass and AMOLED/Material You/Stock themes (`#5`) and preserved zero-jump DM Instants spacing above the floating bar
+- **120 FPS feed, Story & carousel scrolling**: fixed scroll jitter in `RoundedViewWatcher`, `CarouselPeek`, and `RoundedCorners` (`#3`), smoother `EdgeBlurView` top/bottom blur ramp, and no 1ms camera flash when returning to Instants from Archive
+
 ## v0.1.7-dev.2
 
 #### Bug Fixes
