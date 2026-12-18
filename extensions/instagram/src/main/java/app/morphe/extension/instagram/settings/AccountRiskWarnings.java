@@ -64,6 +64,7 @@ public final class AccountRiskWarnings {
         // Internal MetaConfig / developer overrides.
         keys.add(Settings.DEVELOPER_OPTIONS.key);
         keys.add(Settings.DIRECTLY_OPEN_METACONFIG.key);
+        keys.add(Settings.LOCAL_PLUS.key);
         keys.add(Constants.PIKO_FRAGMENT_REC_FLAGS);
         RISKY_KEYS = Collections.unmodifiableSet(keys);
     }
