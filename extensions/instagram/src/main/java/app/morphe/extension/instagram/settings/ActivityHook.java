@@ -67,19 +67,11 @@ public class ActivityHook {
             Activity currentActivity = app.morphe.extension.shared.Utils.getActivity();
             if (currentActivity != null && !currentActivity.isFinishing() && !currentActivity.isDestroyed()) {
                 currentActivity.startActivity(intent);
-                if (intent.getBooleanExtra(EXTRA_PIKO, false)
-                        && app.morphe.extension.instagram.patches.navigation.liquidglass.LiquidGlassNavBar.iosAnimations()) {
-                    currentActivity.overridePendingTransition(0, 0);
-                }
                 return;
             }
             if (context instanceof Activity && !((Activity) context).isFinishing() && !((Activity) context).isDestroyed()) {
                 Activity host = (Activity) context;
                 host.startActivity(intent);
-                if (intent.getBooleanExtra(EXTRA_PIKO, false)
-                        && app.morphe.extension.instagram.patches.navigation.liquidglass.LiquidGlassNavBar.iosAnimations()) {
-                    host.overridePendingTransition(0, 0);
-                }
                 return;
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

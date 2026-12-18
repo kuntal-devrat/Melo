@@ -82,14 +82,6 @@ public final class LiquidGlassNavBar {
         return SharedPref.getBooleanPref(Settings.GLASS_REELS_FULL_SCREEN);
     }
 
-    static boolean reelsClearGlass() {
-        return SharedPref.getBooleanPref(Settings.GLASS_REELS_CLEAR_GLASS);
-    }
-
-    public static boolean iosAnimations() {
-        return barActive() && SharedPref.getBooleanPref(Settings.GLASS_IOS_ANIMATIONS);
-    }
-
     static boolean glassShareMenu() {
         return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU);
     }
@@ -124,6 +116,10 @@ public final class LiquidGlassNavBar {
 
     static boolean glassFeedPills() {
         return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_FEED_PILLS);
+    }
+
+    static boolean glassAmbientLight() {
+        return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_AMBIENT_LIGHT);
     }
 
     /**

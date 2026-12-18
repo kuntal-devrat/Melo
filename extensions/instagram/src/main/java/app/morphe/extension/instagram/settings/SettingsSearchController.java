@@ -175,6 +175,10 @@ public final class SettingsSearchController {
         updateQuery("");
     }
 
+    public View getSearchBarView() {
+        return searchContainer;
+    }
+
     public void attach(FrameLayout stableParent) {
         if (stableParent == null || this.stableParent != null) {
             return;
@@ -343,7 +347,8 @@ public final class SettingsSearchController {
         params.gravity = Gravity.START | Gravity.TOP;
         params.setMarginStart(InstagramPreferenceStyle.dp(context, 66));
         params.setMarginEnd(InstagramPreferenceStyle.dp(context, 15));
-        params.topMargin = InstagramPreferenceStyle.dp(context, 6);
+        params.topMargin = InstagramPreferenceStyle.dp(
+                context, GlassNavigationBar.isEffectsActive() ? 11 : 4);
         return params;
     }
 

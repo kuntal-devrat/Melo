@@ -239,8 +239,6 @@
     <string name="piko_glass_switch_after_glide_desc">Lets the droplet glide to the tapped tab before opening the page</string>
     <string name="piko_glass_haptics">Drag haptics</string>
     <string name="piko_glass_haptics_desc">Subtle haptic tick as you glide across tabs</string>
-    <string name="piko_glass_ios_animations">iOS transitions &amp; Reels swipe</string>
-    <string name="piko_glass_ios_animations_desc">Smooth iOS-style depth when swiping Reels, cross-fade tab switches, and horizontal slide transitions in Melo settings</string>
     <string name="piko_glass_blur_videos">Blur behind videos</string>
     <string name="piko_glass_blur_videos_desc">Selects Instagram\'s TextureView player so feed and Reels videos blur under the glass</string>
     <string name="piko_glass_bottom_blur">Bottom edge blur</string>
@@ -255,8 +253,6 @@
     <string name="piko_glass_white_header_title_desc">Keeps the Home header title crisp white while posts scroll behind it</string>
     <string name="piko_glass_reels_full_screen">Full screen Reels</string>
     <string name="piko_glass_reels_full_screen_desc">Extends portrait Reels behind the status bar</string>
-    <string name="piko_glass_reels_clear_glass">Clearer glass on Reels</string>
-    <string name="piko_glass_reels_clear_glass_desc">Runs Reels full-bleed under the pill, like iOS, so the glass blurs the video instead of showing black</string>
     <string name="piko_glass_solid_reels">Reels behind solid bar</string>
     <string name="piko_glass_solid_reels_desc">Lifts Reels captions and seekbar over the solid pill bar</string>
     <string name="piko_glass_share_menu">Glass share menu</string>
@@ -281,9 +277,11 @@
     <string name="piko_glass_story_bar_desc">Turns the Story reply field into blurred frosted glass and adds glass discs to Story buttons</string>
     <string name="piko_glass_feed_pills">Glass feed &amp; carousel badges</string>
     <string name="piko_glass_feed_pills_desc">Applies frosted glass styling to carousel counters and feed mute/tag circles</string>
+    <string name="piko_glass_ambient_light">Ambient sheet glow</string>
+    <string name="piko_glass_ambient_light_desc">Softly blends colors from the post or reel above into the top of dark glass Comments &amp; Share sheets</string>
     <string name="piko_glass_experimental_toggle">Experimental</string>
-    <string name="piko_glass_experimental_expand">Additional glass sheets, headers, Stories &amp; DM controls (tap to expand)</string>
-    <string name="piko_glass_experimental_collapse">Additional glass sheets, headers, Stories &amp; DM controls (tap to collapse)</string>
+    <string name="piko_glass_experimental_expand">Additional glass sheets, headers, Stories, DM &amp; sheet ambient glow (tap to expand)</string>
+    <string name="piko_glass_experimental_collapse">Additional glass sheets, headers, Stories, DM &amp; sheet ambient glow (tap to collapse)</string>
     <string name="piko_glass_blur_radius">Blur radius</string>
     <string name="piko_glass_blur_radius_desc">Blur applied to content behind the pill (Android 12+)</string>
     <string name="piko_glass_refraction">Refraction strength</string>

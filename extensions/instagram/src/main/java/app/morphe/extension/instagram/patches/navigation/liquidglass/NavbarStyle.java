@@ -76,24 +76,23 @@ public final class NavbarStyle {
 
     private NavbarStyle(int version) {
         this.version = version;
-        blurDp = intPref(Settings.GLASS_BLUR_RADIUS, 0, 40, 3);
+        blurDp = intPref(Settings.GLASS_BLUR_RADIUS, 0, 40, 4);
         refraction = intPref(Settings.GLASS_REFRACTION, 0, 100, 60) / 100f;
         opacity = intPref(Settings.GLASS_OPACITY, 0, 100, 55) / 100f;
         vibrancy = 1.25f;
         edgeClarity = 0.55f;
         rim = 1.0f;
-        glare = 0.20f;
-        shadow = 0.42f;
+        glare = 0.30f;
+        shadow = 0.50f;
         int tintIndex = intPref(Settings.GLASS_TINT, 0, TINT_COLORS.length - 1, 0);
         tint = TINT_COLORS[tintIndex];
-        heightDp = intPref(Settings.GLASS_PILL_HEIGHT, 48, 84, 54);
+        heightDp = intPref(Settings.GLASS_PILL_HEIGHT, 48, 84, 52);
         sideMarginDp = intPref(Settings.GLASS_SIDE_MARGIN, 0, 60, 22);
-        bottomGapDp = 34;
+        bottomGapDp = 8;
         roundness = intPref(Settings.GLASS_ROUNDNESS, 10, 100, 100) / 100f;
-        tabInsetDp = 6;
+        tabInsetDp = 10;
         selectionShade = 1.0f;
-        // Wide sleek iOS 26 active capsule hugging the pill with a 4dp inner margin.
-        selectionWidthDp = 18;
+        selectionWidthDp = 10;
         selectionInsetDp = 4;
         dropScale = 1.30f;
         shrunkScale = 0.83f;
@@ -129,24 +128,11 @@ public final class NavbarStyle {
     }
 
     /**
-     * The glass material's color at {@code alpha}: luminous smoked charcoal glass in dark mode
-     * (so the pill stays visibly glassy even over pitch-black Reels frames, matching iOS 26),
-     * deep charcoal when solid, or crisp white in light mode, with the Tint setting mixed in.
+     * The glass material's color at {@code alpha}: iOS Instagram's near black rgb(12, 14, 17)
+     * in dark mode or white in light mode, with the tint mixed in.
      */
     int material(boolean dark, int alpha) {
-        int r, g, b;
-        if (dark) {
-            // Deep rich iOS 26 dark smoked glass (#141619): visibly sleek charcoal over pitch-black
-            // Reels while keeping bright feeds dark and legible without turning beige.
-            r = solid ? 0x14 : 0x14;
-            g = solid ? 0x16 : 0x16;
-            b = solid ? 0x19 : 0x19;
-        } else {
-            // iOS light glass tint: pure white.
-            r = 0xFF;
-            g = 0xFF;
-            b = 0xFF;
-        }
+        int r = dark ? 12 : 0xFA, g = dark ? 14 : 0xFA, b = dark ? 17 : 0xFC;
         if (tint != 0) {
             float k = dark ? 0.32f : 0.16f;
             r = Math.round(r + (Color.red(tint) - r) * k);

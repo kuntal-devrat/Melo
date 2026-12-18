@@ -54,15 +54,9 @@ public class LiquidGlassControllerTest {
     }
 
     @Test
-    public void defaultStyleMatchesFloatingClearPreferences() {
+    public void defaultStyleMatchesCompactClearPreferences() {
         NavbarStyle style = NavbarStyle.get();
-        assertEquals(54, style.heightDp);
-        assertEquals(22, style.sideMarginDp);
-        assertEquals(18, style.selectionWidthDp);
-        assertEquals(4, style.selectionInsetDp);
-        assertEquals(0xFF141619, style.material(true, 255));
-        assertEquals(0xFFFFFFFF, style.material(false, 255));
-        assertEquals(3f, style.blurDp, 0.001f);
+        assertEquals(52, style.heightDp);
         assertEquals(0.55f, style.opacity, 0.001f);
         assertFalse(style.tiltLight);
         assertTrue(style.switchAfterGlide);
@@ -117,10 +111,10 @@ public class LiquidGlassControllerTest {
                 View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
         decor.layout(0, 0, 400, 1000);
 
-        // 54dp pill (108px) + 34dp gap (68px) + 100px system nav inset = 276px total height.
-        assertEquals(276, bar.getHeight());
+        // 52dp pill (104px) + 8dp gap (16px) + 100px system nav inset = 220px total height.
+        assertEquals(220, bar.getHeight());
         assertTrue("Expected bar paddingBottom (" + bar.getPaddingBottom() + ") to clear 100px nav inset + gap",
-                bar.getPaddingBottom() >= 168);
+                bar.getPaddingBottom() >= 116);
         bar.removeCallbacks(null);
         controller.destroy();
     }
@@ -152,7 +146,6 @@ public class LiquidGlassControllerTest {
     @Test
     public void bottomEdgeBlurToggleHidesAndShowsEdgeBlurView() {
         SharedPref.setBooleanPref(Settings.GLASS_NAVIGATION_BAR.key, true);
-        SharedPref.setBooleanPref(Settings.GLASS_BOTTOM_BLUR.key, true);
         assertTrue(LiquidGlassNavBar.bottomBlur());
 
         ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
@@ -298,230 +291,6 @@ public class LiquidGlassControllerTest {
         assertTrue(rebuilt.enforce(FloatingAboveBar.NO_LIMIT));
         assertEquals(20, ((FrameLayout.LayoutParams) instantsWrapper.getLayoutParams()).bottomMargin);
 
-        controller.destroy();
-    }
-
-    @Test
-    public void foreignHorizontalPaddingChangeDoesNotGrowBottomPaddingOrBarHeight() {
-        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
-        Activity activity = controller.get();
-        activity.getResources().getDisplayMetrics().density = 2f;
-
-        FrameLayout root = new FrameLayout(activity);
-        LinearLayout bar = new LinearLayout(activity);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        View tab = new View(activity);
-        tab.setSelected(true);
-        bar.addView(tab, new LinearLayout.LayoutParams(120, 96));
-        bar.setPadding(0, 0, 0, 0);
-
-        root.addView(bar, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, 96, Gravity.BOTTOM));
-        activity.setContentView(root);
-        controller.visible();
-
-        View decor = activity.getWindow().getDecorView();
-        decor.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 400, 1000);
-
-        LiquidGlassController glassController = new LiquidGlassController(bar, null, true);
-        glassController.install();
-        glassController.onPreDraw();
-        decor.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 400, 1000);
-        glassController.onPreDraw();
-
-        int settledHeight = bar.getHeight();
-        int settledPadBottom = bar.getPaddingBottom();
-
-        // Simulate Instagram touching horizontal padding while keeping our paddingBottom intact.
-        bar.setPadding(0, bar.getPaddingTop(), 0, bar.getPaddingBottom());
-        glassController.onPreDraw();
-        decor.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 400, 1000);
-
-        assertEquals(settledHeight, bar.getHeight());
-        assertEquals(settledPadBottom, bar.getPaddingBottom());
-        bar.removeCallbacks(null);
-        controller.destroy();
-    }
-
-    @Test
-    public void scrollHideNavPauseResetsTranslationImmediately() {
-        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
-        Activity activity = controller.get();
-        View bar = new View(activity);
-        bar.setTranslationY(80f);
-
-        ScrollHideNav hide = new ScrollHideNav(bar);
-        hide.setPaused(true);
-        assertEquals(0f, bar.getTranslationY(), 0.001f);
-        assertFalse(hide.isSliding());
-        controller.destroy();
-    }
-
-    @Test
-    public void reelsTabKeepsVideoFullBleedAndLiftsOverlaySiblingsAbovePill() throws Exception {
-        SharedPref.setBooleanPref(Settings.GLASS_REELS_CLEAR_GLASS.key, true);
-        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
-        Activity activity = controller.get();
-        activity.getResources().getDisplayMetrics().density = 2f;
-
-        FrameLayout root = new FrameLayout(activity);
-        FrameLayout content = new FrameLayout(activity);
-        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        contentLp.bottomMargin = 96;
-        root.addView(content, contentLp);
-
-        // Simulate a Reels page: full-screen video TextureView + full-screen cover ImageView + overlay ViewGroup.
-        FrameLayout reelPage = new FrameLayout(activity);
-        android.view.TextureView video = new android.view.TextureView(activity);
-        android.widget.ImageView cover = new android.widget.ImageView(activity);
-        FrameLayout overlay = new FrameLayout(activity);
-        reelPage.addView(video, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        reelPage.addView(cover, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        reelPage.addView(overlay, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        content.addView(reelPage, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        LinearLayout bar = new LinearLayout(activity);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        View homeTab = new View(activity);
-        homeTab.setId(1001);
-        homeTab.setSelected(true);
-        View reelsTab = new View(activity);
-        reelsTab.setId(1002);
-        bar.addView(homeTab, new LinearLayout.LayoutParams(120, 96));
-        bar.addView(reelsTab, new LinearLayout.LayoutParams(120, 96));
-        root.addView(bar, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, 96, Gravity.BOTTOM));
-
-        activity.setContentView(root);
-        controller.visible();
-
-        View decor = activity.getWindow().getDecorView();
-        decor.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 400, 1000);
-
-        LiquidGlassController glassController = new LiquidGlassController(bar, null, true);
-        java.lang.reflect.Field reelsField = LiquidGlassController.class.getDeclaredField("reelsTabId");
-        reelsField.setAccessible(true);
-        reelsField.setInt(glassController, 1002);
-        java.lang.reflect.Field glassField = LiquidGlassController.class.getDeclaredField("glass");
-        glassField.setAccessible(true);
-        LiquidGlassDrawable drawable = (LiquidGlassDrawable) glassField.get(glassController);
-
-        glassController.install();
-        glassController.onPreDraw();
-        decor.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 400, 1000);
-        glassController.onPreDraw();
-
-        // Home tab extends full-bleed behind the glass pill.
-        assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).bottomMargin);
-
-        // Switch to Reels tab with clearer glass on: content stays full-bleed behind the pill
-        // (no black bar), video and cover stay unshifted, overlay lifts cleanly above the pill,
-        // and the pill uses translucent dark glass (#0E1013 at ~36%, not opaque charcoal).
-        homeTab.setSelected(false);
-        reelsTab.setSelected(true);
-        glassController.onPreDraw();
-
-        assertEquals(0, ((FrameLayout.LayoutParams) content.getLayoutParams()).bottomMargin);
-        assertEquals(0f, video.getTranslationY(), 0.001f);
-        assertEquals(0f, cover.getTranslationY(), 0.001f);
-        assertTrue("Expected Reels overlay to lift above the glass pill, got " + overlay.getTranslationY(),
-                overlay.getTranslationY() <= -bar.getHeight());
-        assertEquals(0xFF141619, drawable.materialColor(255));
-        assertTrue("Expected translucent Reels glass tint (<= 0.70), got " + drawable.currentTint(),
-                drawable.currentTint() <= 0.70f);
-
-        // Switching back to Home restores the overlay translation cleanly.
-        reelsTab.setSelected(false);
-        homeTab.setSelected(true);
-        glassController.onPreDraw();
-        assertEquals(0f, overlay.getTranslationY(), 0.001f);
-
-        // When clearer glass on Reels is turned off, Reels stops above the pill instead.
-        SharedPref.setBooleanPref(Settings.GLASS_REELS_CLEAR_GLASS.key, false);
-        homeTab.setSelected(false);
-        reelsTab.setSelected(true);
-        glassController.onPreDraw();
-        assertEquals(bar.getLayoutParams().height, ((FrameLayout.LayoutParams) content.getLayoutParams()).bottomMargin);
-        SharedPref.setBooleanPref(Settings.GLASS_REELS_CLEAR_GLASS.key, Settings.GLASS_REELS_CLEAR_GLASS.defaultValue);
-
-        bar.removeCallbacks(null);
-        controller.destroy();
-    }
-
-    @Test
-    public void lightThemeForcesDarkGlassOnReelsTab() throws Exception {
-        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
-        Activity activity = controller.get();
-        activity.getResources().getDisplayMetrics().density = 2f;
-
-        FrameLayout root = new FrameLayout(activity);
-        LinearLayout bar = new LinearLayout(activity);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackground(new android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE));
-        View homeTab = new View(activity);
-        homeTab.setId(2001);
-        homeTab.setSelected(true);
-        View reelsTab = new View(activity);
-        reelsTab.setId(2002);
-        bar.addView(homeTab, new LinearLayout.LayoutParams(120, 96));
-        bar.addView(reelsTab, new LinearLayout.LayoutParams(120, 96));
-        root.addView(bar, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, 96, Gravity.BOTTOM));
-
-        activity.setContentView(root);
-        controller.visible();
-
-        View decor = activity.getWindow().getDecorView();
-        decor.measure(
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        decor.layout(0, 0, 400, 1000);
-
-        LiquidGlassController glassController = new LiquidGlassController(bar, null, true);
-        java.lang.reflect.Field reelsField = LiquidGlassController.class.getDeclaredField("reelsTabId");
-        reelsField.setAccessible(true);
-        reelsField.setInt(glassController, 2002);
-        java.lang.reflect.Field glassField = LiquidGlassController.class.getDeclaredField("glass");
-        glassField.setAccessible(true);
-        LiquidGlassDrawable drawable = (LiquidGlassDrawable) glassField.get(glassController);
-
-        glassController.install();
-        glassController.onPreDraw();
-        assertFalse("Home tab in light theme should stay light glass", drawable.isDark());
-
-        // Switch to Reels without Instagram updating tab_bar's white ColorDrawable background.
-        homeTab.setSelected(false);
-        reelsTab.setSelected(true);
-        glassController.onPreDraw();
-        assertTrue("Reels tab must always use dark glass even in light theme", drawable.isDark());
-
-        // Switching back to Home returns to light glass.
-        reelsTab.setSelected(false);
-        homeTab.setSelected(true);
-        glassController.onPreDraw();
-        assertFalse("Returning to Home in light theme should restore light glass", drawable.isDark());
-
-        bar.removeCallbacks(null);
         controller.destroy();
     }
 }

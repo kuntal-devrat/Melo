@@ -26,6 +26,7 @@ import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -137,9 +138,9 @@ public final class SettingsActivity {
     public static class Controller {
         private final Activity activity;
         private FrameLayout root;
+        private FrameLayout page;
+        private LinearLayout body;
         private FrameLayout chromeOverlay;
-        private View rootView;
-        private boolean finishingWithAnim;
         private LinearLayout toolbar;
         private FrameLayout contentFrame;
         private LinearLayout customContainer;
@@ -202,10 +203,6 @@ public final class SettingsActivity {
                     ? Constants.PIKO_FRAGMENT_SETTINGS
                     : requestedFragmentName;
             createLayout(displayTitle, rootSettings);
-            if (savedInstanceState == null && rootView != null
-                    && app.morphe.extension.instagram.patches.navigation.liquidglass.LiquidGlassNavBar.iosAnimations()) {
-                animateIosEnter(rootView);
-            }
 
             if (activity instanceof androidx.activity.ComponentActivity) {
                 try {
@@ -221,7 +218,7 @@ public final class SettingsActivity {
                                         return;
                                     }
                                     remove();
-                                    finishWithIosTransition();
+                                    activity.finish();
                                 }
                             }
                     );
@@ -235,7 +232,7 @@ public final class SettingsActivity {
                     if (rootSettings && SettingsRestart.promptRestartIfPending(activity)) {
                         return;
                     }
-                    finishWithIosTransition();
+                    activity.finish();
                 });
             }
 
@@ -280,14 +277,14 @@ public final class SettingsActivity {
             root = new FrameLayout(activity);
             root.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
 
-            FrameLayout page = new FrameLayout(activity);
+            page = new FrameLayout(activity);
             page.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
             root.addView(page, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
             ));
 
-            LinearLayout body = new LinearLayout(activity);
+            body = new LinearLayout(activity);
             body.setOrientation(LinearLayout.VERTICAL);
             body.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
 
@@ -379,7 +376,7 @@ public final class SettingsActivity {
                     1f
             ));
 
-            int toolbarHeight = InstagramPreferenceStyle.dp(activity, 70);
+            int toolbarHeight = InstagramPreferenceStyle.dp(activity, glass ? 70 : 56);
             FrameLayout.LayoutParams bodyParams = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -412,6 +409,7 @@ public final class SettingsActivity {
                     InstagramPreferenceStyle.primaryTextColor()));
             if (glass) {
                 GlassNavigationBar.styleSettingsBackButton(backButton);
+                GlassNavigationBar.attachSettingsPillBlur(page, body, backButton);
             }
             backButton.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -422,7 +420,7 @@ public final class SettingsActivity {
                     if (isRootSettings && SettingsRestart.promptRestartIfPending(activity)) {
                         return;
                     }
-                    finishWithIosTransition();
+                    activity.finish();
                 }
             });
             FrameLayout.LayoutParams overlayBackParams = new FrameLayout.LayoutParams(
@@ -431,10 +429,9 @@ public final class SettingsActivity {
             );
             overlayBackParams.gravity = android.view.Gravity.START | android.view.Gravity.TOP;
             overlayBackParams.setMarginStart(InstagramPreferenceStyle.dp(activity, 15));
-            overlayBackParams.topMargin = InstagramPreferenceStyle.dp(activity, 6);
+            overlayBackParams.topMargin = InstagramPreferenceStyle.dp(activity, glass ? 13 : 6);
             chromeOverlay.addView(backButton, overlayBackParams);
 
-            rootView = root;
             root.setOnApplyWindowInsetsListener((v, insets) -> {
                 int topInset = insets.getSystemWindowInsetTop();
                 int bottomInset = insets.getSystemWindowInsetBottom();
@@ -496,44 +493,16 @@ public final class SettingsActivity {
             entryParams.setMarginEnd(InstagramPreferenceStyle.dp(activity, 16));
             entryParams.bottomMargin = InstagramPreferenceStyle.dp(activity, 16);
             chromeOverlay.addView(searchEntryOverlay, entryParams);
+            if (GlassNavigationBar.isEffectsActive()) {
+                GlassNavigationBar.attachSettingsPillBlur(page, body, searchController.getSearchBarView());
+                if (searchEntryOverlay instanceof ViewGroup
+                        && ((ViewGroup) searchEntryOverlay).getChildCount() > 0) {
+                    GlassNavigationBar.attachSettingsPillBlur(
+                            page, body, ((ViewGroup) searchEntryOverlay).getChildAt(0));
+                }
+            }
             chromeOverlay.bringChildToFront(backButton);
             searchController.restore(restoredSearchQuery, restoredSearchMode);
-        }
-
-        private void animateIosEnter(View view) {
-            float dir = view.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
-                    ? -1f : 1f;
-            int width = view.getResources().getDisplayMetrics().widthPixels;
-            view.setTranslationX(dir * width * 0.24f);
-            view.animate()
-                    .translationX(0f)
-                    .setDuration(220L)
-                    .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
-                    .start();
-        }
-
-        private void finishWithIosTransition() {
-            if (finishingWithAnim) return;
-            if (rootView == null
-                    || !app.morphe.extension.instagram.patches.navigation.liquidglass.LiquidGlassNavBar.iosAnimations()) {
-                activity.finish();
-                return;
-            }
-            finishingWithAnim = true;
-            float dir = rootView.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
-                    ? -1f : 1f;
-            int width = rootView.getResources().getDisplayMetrics().widthPixels;
-            rootView.animate().cancel();
-            rootView.animate()
-                    .translationX(dir * width * 0.30f)
-                    .alpha(0f)
-                    .setDuration(180L)
-                    .setInterpolator(new android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f))
-                    .withEndAction(() -> {
-                        activity.finish();
-                        activity.overridePendingTransition(0, 0);
-                    })
-                    .start();
         }
 
         private SettingsSearchIndex createSearchIndex(

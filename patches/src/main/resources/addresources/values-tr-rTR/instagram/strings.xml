@@ -788,8 +788,6 @@
     <string name="piko_glass_switch_after_glide_desc">Sayfa açılmadan önce cam damlasının dokunulan sekmeye kaymasını bekler</string>
     <string name="piko_glass_haptics">Sürükleme titreşimi</string>
     <string name="piko_glass_haptics_desc">Sekmeler arasında kayarken hafif dokunsal geri bildirim verir</string>
-    <string name="piko_glass_ios_animations">iOS geçişleri ve Reels kaydırma</string>
-    <string name="piko_glass_ios_animations_desc">Reels kaydırırken yumuşak iOS derinlik efekti, akıcı sekme geçişi ve Melo ayarlarında yatay sayfa kaydırma animasyonu uygular</string>
     <string name="piko_glass_blur_videos">Videoların arkasını bulanıklaştır</string>
     <string name="piko_glass_blur_videos_desc">Akış ve Reels videolarının camın altında bulanıklaşması için Instagram\'ın TextureView oynatıcısını seçer</string>
     <string name="piko_glass_bottom_blur">Alt kenar bulanıklığı</string>
@@ -804,8 +802,6 @@
     <string name="piko_glass_white_header_title_desc">Gönderiler arkasından kayarken Ana sayfa başlığını net beyaz tutar</string>
     <string name="piko_glass_reels_full_screen">Tam ekran Reels</string>
     <string name="piko_glass_reels_full_screen_desc">Dikey Reels\'leri durum çubuğunun arkasına kadar uzatır</string>
-    <string name="piko_glass_reels_clear_glass">Reels\'te daha berrak cam</string>
-    <string name="piko_glass_reels_clear_glass_desc">Reels\'i iOS\'taki gibi kapsülün altında tam ekran çalıştırarak siyah şerit yerine videoyu bulanıklaştırır</string>
     <string name="piko_glass_solid_reels">Opak çubuk arkasında Reels</string>
     <string name="piko_glass_solid_reels_desc">Reels açıklamalarını ve sarma çubuğunu opak kapsül çubuğunun üzerine yükseltir</string>
     <string name="piko_glass_share_menu">Cam paylaşım menüsü</string>

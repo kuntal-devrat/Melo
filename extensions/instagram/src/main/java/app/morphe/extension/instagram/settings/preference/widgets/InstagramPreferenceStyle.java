@@ -445,6 +445,21 @@ public final class InstagramPreferenceStyle {
                 && ((PreferenceRow) view).trailingType == TRAILING_CHEVRON;
         boolean useNormalColors = enabled || chevron;
 
+        if (view instanceof PreferenceRow) {
+            PreferenceRow row = (PreferenceRow) view;
+            row.actionColor = 0;
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout textColumn = view.findViewWithTag(TAG_TEXT_COLUMN);
+            if (textColumn != null) {
+                textColumn.setGravity(Gravity.CENTER_VERTICAL);
+                if (textColumn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) textColumn.getLayoutParams();
+                    lp.setMarginEnd(row.trailingType != TRAILING_NONE ? dp(context, 12) : 0);
+                    textColumn.setLayoutParams(lp);
+                }
+            }
+        }
+
         applyCardBackground(preference, view);
 
         TextView title = view.findViewWithTag(TAG_TITLE);
@@ -463,6 +478,9 @@ public final class InstagramPreferenceStyle {
 
         ImageView riskIcon = view.findViewWithTag(TAG_RISK_ICON);
         if (riskIcon != null) {
+            if (riskIcon.getParent() instanceof LinearLayout) {
+                ((LinearLayout) riskIcon.getParent()).setGravity(Gravity.CENTER_VERTICAL);
+            }
             if (risky) {
                 riskIcon.setImageDrawable(new AccountRiskWarnings.WarningBadgeDrawable(
                         warningColor,
@@ -478,6 +496,8 @@ public final class InstagramPreferenceStyle {
         if (title != null) {
             title.setText(preference.getTitle());
             title.setTextColor(titleColor);
+            title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            alignTextToLocaleStart(title);
             title.setEnabled(enabled);
         }
 
@@ -525,9 +545,17 @@ public final class InstagramPreferenceStyle {
         LinearLayout textColumn = view.findViewWithTag(TAG_TEXT_COLUMN);
         if (textColumn != null) {
             textColumn.setGravity(Gravity.CENTER);
+            if (textColumn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) textColumn.getLayoutParams();
+                lp.setMarginEnd(0);
+                textColumn.setLayoutParams(lp);
+            }
         }
         TextView title = view.findViewWithTag(TAG_TITLE);
         if (title != null) {
+            if (title.getParent() instanceof LinearLayout) {
+                ((LinearLayout) title.getParent()).setGravity(Gravity.CENTER);
+            }
             title.setTextColor(color);
             title.setGravity(Gravity.CENTER);
             title.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);

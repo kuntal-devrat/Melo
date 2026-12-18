@@ -38,8 +38,6 @@ final class TouchRouter implements InvocationHandler {
     private float downX;
     // Vertical travel of a gesture on the content, for minimizing the bar on scroll.
     private float lastRawX, lastRawY, scrollDx, scrollDy;
-    /** Notified on every touch down / lift anywhere in the window (content scroll gestures). */
-    private Runnable onFingerDown, onFingerUp;
 
     private TouchRouter(Window.Callback window, LiquidGlassLens lens) {
         this.window = window;
@@ -57,21 +55,13 @@ final class TouchRouter implements InvocationHandler {
         this.lens = lens;
     }
 
-    void setTouchCallbacks(Runnable down, Runnable up) {
-        onFingerDown = down;
-        onFingerUp = up;
-    }
-
-    /** @return the installed router, or null if a router already wraps the window callback. */
-    static TouchRouter install(Window window, LiquidGlassLens lens) {
+    static void install(Window window, LiquidGlassLens lens) {
         Window.Callback original = window.getCallback();
-        if (original == null || Proxy.isProxyClass(original.getClass())) return null;
-        TouchRouter router = new TouchRouter(original, lens);
+        if (original == null || Proxy.isProxyClass(original.getClass())) return;
         window.setCallback((Window.Callback) Proxy.newProxyInstance(
                 Window.Callback.class.getClassLoader(),
                 new Class<?>[]{Window.Callback.class},
-                router));
-        return router;
+                new TouchRouter(original, lens)));
     }
 
     @Override
@@ -101,17 +91,11 @@ final class TouchRouter implements InvocationHandler {
                 tracking = true;
                 downX = localX(event);
                 lens.beginPress(downX);
-            } else if (onFingerDown != null) {
-                onFingerDown.run();
             }
             return handled;
         }
         if (!tracking) {
             if (action == MotionEvent.ACTION_MOVE) trackContentScroll(event);
-            if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
-                    && onFingerUp != null) {
-                onFingerUp.run();
-            }
             return original.dispatch(event);
         }
 

@@ -157,11 +157,6 @@ public class ScreenBuilder {
                 str("piko_glass_haptics_desc"),
                 Settings.GLASS_HAPTICS
         ));
-        addPreference(behavior, helper.switchPreference(
-                str("piko_glass_ios_animations"),
-                str("piko_glass_ios_animations_desc"),
-                Settings.GLASS_IOS_ANIMATIONS
-        ));
         addPreference(behavior, helper.availableWhen(
                 helper.switchPreference(
                         str("piko_glass_blur_videos"),
@@ -210,15 +205,6 @@ public class ScreenBuilder {
                 ),
                 () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
                         && SharedPref.getBooleanPref(Settings.GLASS_HEADER_BLUR)
-        ));
-        addPreference(effects, helper.availableWhen(
-                helper.switchPreference(
-                        str("piko_glass_reels_clear_glass"),
-                        str("piko_glass_reels_clear_glass_desc"),
-                        Settings.GLASS_REELS_CLEAR_GLASS
-                ),
-                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
-                        && !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
         ));
         addPreference(effects, helper.availableWhen(
                 helper.switchPreference(
@@ -313,6 +299,16 @@ public class ScreenBuilder {
                                 Settings.GLASS_FEED_PILLS
                         ),
                         () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("piko_glass_ambient_light"),
+                                str("piko_glass_ambient_light_desc"),
+                                Settings.GLASS_AMBIENT_LIGHT
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                                && (SharedPref.getBooleanPref(Settings.GLASS_COMMENTS)
+                                || SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU))
                 )
         };
 

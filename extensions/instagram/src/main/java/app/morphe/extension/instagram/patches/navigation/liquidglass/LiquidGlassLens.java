@@ -963,11 +963,9 @@ final class LiquidGlassLens extends View {
             squash.target = 0f;
         }
 
-        // A tick each time the drop's center crosses onto another tab while dragging in
-        // southstar21 mode. Never fire on a plain tap glide (Instagram already provides its own
-        // tap haptic) and never duplicate dragTo()'s tick in standard mode.
+        // A tick each time the drop's center crosses onto another tab, dragged or gliding.
         View over = tabAt(x.value);
-        if (dragging && southstar21 && overTab != null && over != null && over != overTab && style().haptics) {
+        if (overTab != null && over != null && over != overTab && style().haptics) {
             performHapticFeedback(Build.VERSION.SDK_INT >= 34
                     ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
                     : HapticFeedbackConstants.CLOCK_TICK);
@@ -1016,17 +1014,16 @@ final class LiquidGlassLens extends View {
 
         boolean dark = glass.isDark();
 
-        // Grey resting capsule (~24% white on dark per the iOS reference, 11% black on light),
-        // fading into clear glass while moving. Stock iOS keeps the plain grey capsule while
-        // it's pressed and dragged. Only with "Glass while dragging" on does it fade into clear
-        // glass with a rim and fringes.
+        // Grey resting capsule (16% black, 21% white on dark), fading into clear glass while moving.
+        // Stock iOS keeps the plain grey capsule while it's pressed and dragged. Only with
+        // "Glass while dragging" on does it fade into clear glass with a rim and fringes.
         boolean glassy = style().glassWhileDragging;
         float restAlpha = glassy ? 1f - Math.min(1f, p * 1.6f) : 1f;
         if (restAlpha > 0f) {
             if (style().glassyPill) {
                 drawGlassyCapsule(canvas, r, dark, restAlpha);
             } else {
-                // iOS reference: ~24% white on dark (rgb(72,73,76) over #0C1014), black on light.
+                // iOS Instagram: white 21% on dark, black 16% on light.
                 int a = shadeAlpha(dark, restAlpha);
                 fill.setColor(dark ? Color.argb(a, 0xFF, 0xFF, 0xFF) : Color.argb(a, 0, 0, 0));
                 canvas.drawRoundRect(lens, r, r, fill);
@@ -1175,13 +1172,11 @@ final class LiquidGlassLens extends View {
     }
 
     /**
-     * The resting capsule's alpha: subtle smoked white on dark/Reels (~14% white) and soft
-     * neutral grey on light (~11% black), matching iOS 26, scaled by the Selection shade setting
-     * and {@code fade}.
+     * The resting capsule's alpha: iOS Instagram's white 21% on dark or black 16% on light,
+     * scaled by the Selection shade setting and by {@code fade}.
      */
     private int shadeAlpha(boolean dark, float fade) {
-        // Subtle iOS 26 resting capsule: ~16% white on dark/Reels, ~9% black on light.
-        float a = (dark ? 0x28 : 0x16) * style().selectionShade * fade;
+        float a = (dark ? 0x36 : 0x29) * style().selectionShade * fade;
         return Math.max(0, Math.min(255, Math.round(a)));
     }
 
