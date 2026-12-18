@@ -62,6 +62,7 @@ public class AccountRiskWarningsTest {
         assertTrue(AccountRiskWarnings.isRiskyKey(Settings.FIND_REEL_ORIGIN.key));
         assertTrue(AccountRiskWarnings.isRiskyKey(Settings.DEVELOPER_OPTIONS.key));
         assertTrue(AccountRiskWarnings.isRiskyKey(Settings.DIRECTLY_OPEN_METACONFIG.key));
+        assertTrue(AccountRiskWarnings.isRiskyKey(Settings.LOCAL_PLUS.key));
         assertTrue(AccountRiskWarnings.isRiskyKey(Constants.PIKO_FRAGMENT_REC_FLAGS));
 
         assertFalse(AccountRiskWarnings.isRiskyKey(null));
