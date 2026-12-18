@@ -169,8 +169,8 @@ private fun forceEntrypointGate() {
     val method = match.method
     val implementation = method.implementation ?: return
     val parameters0 = method.parameters.size + if (AccessFlags.STATIC.isSet(method.accessFlags)) 0 else 1
-    val register = implementation.registerCount - 1
-    if (register < parameters0) return // no spare local register to test in
+    if (implementation.registerCount - parameters0 < 1) return // no spare local register to test in
+    val register = 0
     method.addInstructions(
         0,
         """
