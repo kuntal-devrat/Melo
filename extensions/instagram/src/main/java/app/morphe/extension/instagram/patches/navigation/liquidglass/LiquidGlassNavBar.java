@@ -82,6 +82,14 @@ public final class LiquidGlassNavBar {
         return SharedPref.getBooleanPref(Settings.GLASS_REELS_FULL_SCREEN);
     }
 
+    static boolean reelsClearGlass() {
+        return SharedPref.getBooleanPref(Settings.GLASS_REELS_CLEAR_GLASS);
+    }
+
+    public static boolean iosAnimations() {
+        return barActive() && SharedPref.getBooleanPref(Settings.GLASS_IOS_ANIMATIONS);
+    }
+
     static boolean glassShareMenu() {
         return effectsActive() && SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU);
     }

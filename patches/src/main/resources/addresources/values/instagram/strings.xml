@@ -10,6 +10,9 @@
     <string name="piko_category_dev_options">Developer options</string>
     <string name="piko_enable_dev_options">Enable developer options</string>
     <string name="piko_enable_dev_options_desc">Unlocks developer option by long pressing home icon</string>
+    <string name="piko_category_local_plus">Local Plus</string>
+    <string name="piko_local_plus">Enable Local Plus</string>
+    <string name="piko_local_plus_desc">Turns on the Instagram Plus (Aura) client gates on this device. Restart Instagram after changing.</string>
     <string name="piko_directly_open_metaconfig">Directly opens MetaConfig overrides</string>
     <string name="piko_directly_open_metaconfig_desc">Directly opens MetaConfig overrides on long pressing home icon</string>
     <string name="piko_export_dev_overrides">Export overrides</string>
@@ -236,6 +239,8 @@
     <string name="piko_glass_switch_after_glide_desc">Lets the droplet glide to the tapped tab before opening the page</string>
     <string name="piko_glass_haptics">Drag haptics</string>
     <string name="piko_glass_haptics_desc">Subtle haptic tick as you glide across tabs</string>
+    <string name="piko_glass_ios_animations">iOS transitions &amp; Reels swipe</string>
+    <string name="piko_glass_ios_animations_desc">Smooth iOS-style depth when swiping Reels, cross-fade tab switches, and horizontal slide transitions in Melo settings</string>
     <string name="piko_glass_blur_videos">Blur behind videos</string>
     <string name="piko_glass_blur_videos_desc">Selects Instagram\'s TextureView player so feed and Reels videos blur under the glass</string>
     <string name="piko_glass_bottom_blur">Bottom edge blur</string>
@@ -250,6 +255,8 @@
     <string name="piko_glass_white_header_title_desc">Keeps the Home header title crisp white while posts scroll behind it</string>
     <string name="piko_glass_reels_full_screen">Full screen Reels</string>
     <string name="piko_glass_reels_full_screen_desc">Extends portrait Reels behind the status bar</string>
+    <string name="piko_glass_reels_clear_glass">Clearer glass on Reels</string>
+    <string name="piko_glass_reels_clear_glass_desc">Runs Reels full-bleed under the pill, like iOS, so the glass blurs the video instead of showing black</string>
     <string name="piko_glass_solid_reels">Reels behind solid bar</string>
     <string name="piko_glass_solid_reels_desc">Lifts Reels captions and seekbar over the solid pill bar</string>
     <string name="piko_glass_share_menu">Glass share menu</string>
@@ -475,6 +482,7 @@
     <string name="piko_category_about">About</string>
     <string name="piko_export_pref">Export Melo settings</string>
     <string name="piko_import_pref">Import Melo settings</string>
+    <string name="piko_apply_restart">Apply and restart</string>
     <string name="piko_reset_pref">Reset Melo settings</string>
     <string name="piko_reset_pref_confirm">Reset Melo settings?</string>
     <string name="piko_reset_pref_success">Melo settings reset</string>
@@ -552,9 +560,14 @@
     <string name="piko_action_bar_button_create_icon">Create icon</string>
     <string name="piko_action_bar_button_notifications_icon">Notifications icon</string>
 
-    <string name="piko_settings_search_hint">Search</string>
+    <string name="piko_settings_search_hint">Search settings</string>
     <string name="piko_settings_search_clear">Clear search</string>
     <string name="piko_settings_search_no_results">No results found</string>
+    <string name="piko_section_instagram">Instagram</string>
+    <string name="piko_section_privacy">Privacy and control</string>
+    <string name="piko_section_appearance">Appearance</string>
+    <string name="piko_section_extras">Extras</string>
+    <string name="piko_section_app">App</string>
 
     <!-- Font Section -->
     <string name="piko_category_font">Font</string>

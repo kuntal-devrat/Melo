@@ -57,6 +57,7 @@ final class LiquidGlassDrawable extends Drawable {
             "uniform float bezel;\n" +     // width of the refracting edge band
             "uniform float strength;\n" +  // max displacement in px
             "uniform float dispersion;\n" +  // red/blue split at the rim in px, signed like strength
+            "uniform float bodyBlur;\n" +  // interior frosted blur radius in px (clears out at the bezel)
             "uniform half4 tint;\n" +      // rgb + mix amount in alpha
             "uniform float dark;\n" +
             "uniform float saturation;\n" +
@@ -72,13 +73,28 @@ final class LiquidGlassDrawable extends Drawable {
             "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n" +
             "}\n" +
 
-            // Bend profile, 0 at t=0 and 1 at t=1: t^5 * (4 - 3t). Flat in the middle and
-            // bending hardest near the rim like a convex squircle edge, but with a finite slope
-            // (2) at the rim. The old quarter circle had a vertical slope at t=1, which turned
-            // fine detail at the edge into a hard stretched line.
+            // Convex spherical lens profile (1 - sqrt(1 - 0.94*t^2)): flat in the middle and
+            // smoothly curving near the rim like iOS 26 Liquid Glass, keeping a finite slope at t=1.
             "float bendProfile(float t) {\n" +
-            "  float t2 = t * t;\n" +
-            "  return t2 * t2 * t * (4.0 - 3.0 * t);\n" +
+            "  return (1.0 - sqrt(max(1.0 - 0.94 * t * t, 0.01))) / 0.755;\n" +
+            "}\n" +
+
+            // 9-tap disc blur for the frosted pill interior; fades smoothly to 0 at the curved bezel
+            // so the outer refracting rim stays crystal sharp while the body stays silky frosted.
+            "half4 sampleBodyBlur(float2 p, float r) {\n" +
+            "  float r1 = r * 0.55;\n" +
+            "  float d1 = r1 * 0.7071;\n" +
+            "  float d2 = r * 0.7071;\n" +
+            "  half4 c = content.eval(p) * 0.24;\n" +
+            "  c += content.eval(p + float2( r1, 0.0)) * 0.11;\n" +
+            "  c += content.eval(p + float2(-r1, 0.0)) * 0.11;\n" +
+            "  c += content.eval(p + float2(0.0,  r1)) * 0.11;\n" +
+            "  c += content.eval(p + float2(0.0, -r1)) * 0.11;\n" +
+            "  c += content.eval(p + float2( d2,  d2)) * 0.08;\n" +
+            "  c += content.eval(p + float2(-d2,  d2)) * 0.08;\n" +
+            "  c += content.eval(p + float2( d2, -d2)) * 0.08;\n" +
+            "  c += content.eval(p + float2(-d2, -d2)) * 0.08;\n" +
+            "  return c;\n" +
             "}\n" +
 
             "half4 main(float2 coord) {\n" +
@@ -102,36 +118,38 @@ final class LiquidGlassDrawable extends Drawable {
             "  float bend = bendProfile(t);\n" +
             "  float2 offset = n * bend * strength;\n" +
 
-            // Dispersion: red and blue split apart along the bend, so zero in the flat middle
-            // and widest at the rim. The shift follows the sign of strength (dispersion carries
-            // it), so red always lands further along the refraction than blue. Two taps per
-            // channel, averaged, smooth the fringe instead of leaving two hard copies.
+            // Dual-layer iOS 26 optics: sharp dispersed refraction along the curved bezel,
+            // smoothly blending into a soft frosted interior blur in the pill body.
             "  float2 src = coord + offset;\n" +
             "  float2 fringe = n * bend * dispersion;\n" +
+            "  float bodyWeight = 1.0 - smoothstep(0.28, 0.88, t);\n" +
+            "  float rBlur = bodyBlur * bodyWeight;\n" +
             "  half4 col;\n" +
-            "  col.r = 0.5 * (content.eval(src + fringe).r + content.eval(src + fringe * 0.5).r);\n" +
-            "  col.g = content.eval(src).g;\n" +
-            "  col.b = 0.5 * (content.eval(src - fringe).b + content.eval(src - fringe * 0.5).b);\n" +
-            // Kept, not forced opaque: a video plays in a hole of the recording (its own layer,
-            // under the window), and the glass must let it show through rather than go solid.
-            "  col.a = content.eval(src).a;\n" +
+            "  if (rBlur > 0.5) {\n" +
+            "    col = sampleBodyBlur(src, rBlur);\n" +
+            "  } else {\n" +
+            "    col.r = 0.5 * (content.eval(src + fringe).r + content.eval(src + fringe * 0.5).r);\n" +
+            "    col.g = content.eval(src).g;\n" +
+            "    col.b = 0.5 * (content.eval(src - fringe).b + content.eval(src - fringe * 0.5).b);\n" +
+            "    col.a = content.eval(src).a;\n" +
+            "  }\n" +
 
-            // Vibrancy: glass slightly boosts saturation of what's behind it.
+            // Vibrancy: glass boosts saturation of what's behind it so colors stay vivid
+            // rather than washing out into flat grey.
             "  half luma = dot(col.rgb, half3(0.2126, 0.7152, 0.0722));\n" +
             "  col.rgb = mix(half3(luma), col.rgb, saturation);\n" +
-            // As on iOS: dense in the body, clearing towards the edge so what the rim bends in
-            // from outside shows there.
+            // As on iOS 26: frosted in the body, clearing sharply towards the curved outer bezel
+            // so refracted colors & shapes pop like crystal around the perimeter.
             "  float clearing = 1.0 - smoothstep(0.0, edgeWidth, -d);\n" +
             "  half amount = tint.a * (1.0 - edgeClear * clearing * clearing);\n" +
             // Premultiplied: the material covers holes too, as much as it covers content.
             "  col.rgb = mix(col.rgb, tint.rgb * w, amount);\n" +
             "  col.a = mix(col.a, 1.0, amount);\n" +
 
-            // Specular rim, lit from the light's side (the top left at rest, moving as the phone
-            // tilts) with a softer bounce opposite.
-            "  float rim = smoothstep(0.55, 1.0, t);\n" +
-            "  float spec = pow(max(dot(n, light), 0.0), 2.0) + 0.45 * pow(max(dot(n, -light), 0.0), 2.0);\n" +
-            "  col.rgb += half3(rim * spec * mix(0.22, 0.18, dark)) * w;\n" +
+            // Subtle iOS 26 specular hairline bevel — NO bright glowing halo around the pill.
+            "  float rim = smoothstep(0.76, 1.0, t);\n" +
+            "  float spec = pow(abs(dot(n, light)), 2.6);\n" +
+            "  col.rgb += half3(rim * spec * mix(0.14, 0.06, dark)) * w;\n" +
             "  col.rgb += half3(rim * pow(abs(n.x), 3.0) * sideGlare) * w;\n" +
             // The tilt glint: a soft spot sliding along the rim, and a weaker one opposite it.
             "  float2 ga = p - glint.xy;\n" +
@@ -140,9 +158,9 @@ final class LiquidGlassDrawable extends Drawable {
             "  float g = exp(dot(ga, ga) * gk) + 0.35 * exp(dot(gb, gb) * gk);\n" +
             "  col.rgb += half3(rim * g * glint.w) * w;\n" +
 
-            // Faint inner glow along the top for depth.
-            "  float top = 1.0 - smoothstep(0.0, size.y * 0.55, coord.y - origin.y);\n" +
-            "  col.rgb += half3(top * mix(0.06, 0.03, dark)) * w;\n" +
+            // Subtle lower-rim inner depth for convex glass volume.
+            "  float lower = smoothstep(0.0, half_size.y, p.y) * rim;\n" +
+            "  col.rgb -= half3(lower * mix(0.025, 0.035, dark)) * w;\n" +
 
             "  col.a = clamp(col.a, 0.0, 1.0);\n" +
             "  col.rgb = clamp(col.rgb, 0.0, w * col.a);\n" +
@@ -266,6 +284,19 @@ final class LiquidGlassDrawable extends Drawable {
         invalidateSelf();
     }
 
+    /**
+     * Over Reels, iOS's bar is much clearer glass than over the feed: the video shows plainly
+     * through it. The tint eases there and back like any other change.
+     */
+    void setOverMedia(boolean overMedia) {
+        if (this.overMedia == overMedia) return;
+        this.overMedia = overMedia;
+        effectsValid = false;
+        invalidateSelf();
+    }
+
+    private boolean overMedia;
+
     void setHostColorHint(Integer color) {
         hostColorHint = color;
     }
@@ -287,14 +318,16 @@ final class LiquidGlassDrawable extends Drawable {
      * has the same brightness as the icons.
      */
     private float tintTarget() {
-        // Measured from iOS Instagram screenshots: the bar is mostly material, ~86% near black
-        // in dark mode and ~85% white in light mode, with what's behind it only showing faintly.
-        // The Opacity setting is the base (86% by default).
-        float base = style.opacity;
-        if (backdropLuminance < 0f) return base;
+        // Real iOS 26 dark glass is rich smoked charcoal (~66% at default opacity 55%) all the way
+        // to the hairline rim so bright video/text glows cleanly through without turning beige.
+        // Light mode stays crisp milky white (~64%) with clearer crystal bezel edges.
+        float base = dark
+                ? Math.min(0.84f, 0.22f + 0.80f * style.opacity)
+                : Math.min(0.86f, 0.20f + 0.80f * style.opacity);
+        if (backdropLuminance < 0f || overMedia) return base;
         float extra = dark ? 0.06f * smoothstep(0.45f, 0.85f, backdropLuminance)
-                : 0.05f * (1f - smoothstep(0.22f, 0.62f, backdropLuminance));
-        return Math.min(1f, base + extra * (1f - base) / 0.14f);
+                : 0.08f * (1f - smoothstep(0.22f, 0.62f, backdropLuminance));
+        return Math.min(0.86f, base + extra);
     }
 
     /** The material's color, with the Tint setting mixed in. */
@@ -479,12 +512,15 @@ final class LiquidGlassDrawable extends Drawable {
         int blurRadiusPx = style.demoVideoHole ? 0 : Math.round(style.blurDp * density);
         boolean refract = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && refraction > 0f
                 && !style.demoVideoHole;
-        // iOS Instagram bends only a thin band at the rim, outward. The southstar21 style pulls
-        // 28dp inward at the default strength (60%), the negative sign samples inside the pill.
+        // Tight, clean iOS 26 optical bend along the curved edge without fish-eye haloing.
         float strength = !refract ? 0f
                 : southstar21 ? -28f * density * refraction / 0.6f
-                : refraction * 0.15f * pill.height() * (1f + 0.9f * liquid);
-        int pad = (int) Math.ceil(Math.max(Math.abs(strength) * 1.1f, blurRadiusPx * 2f)) + 2;
+                : -refraction * 0.20f * pill.height() * (1f + 0.45f * liquid);
+        // On Android 13+ with the dual-layer shader, keep the backdrop pre-blur light (<= 1.5dp)
+        // so bezel refraction stays razor-sharp, while the shader applies full bodyBlur inside.
+        int preBlurPx = refract ? Math.min(blurRadiusPx, Math.round(1.5f * density)) : blurRadiusPx;
+        int pad = (int) Math.ceil(Math.max(Math.abs(strength) * 1.15f,
+                Math.max(preBlurPx * 2f, blurRadiusPx * 1.25f))) + 2;
 
         int w = Math.round(pill.width()) + 2 * pad;
         int h = Math.round(pill.height()) + 2 * pad;
@@ -618,9 +654,10 @@ final class LiquidGlassDrawable extends Drawable {
         keyVersion = style.version;
         keyLiquid = liquidKey;
 
-        float scaledBlur = blurRadiusPx * blurScale;
-        blurEffect = blurRadiusPx > 0
-                ? RenderEffect.createBlurEffect(Math.max(1f, scaledBlur), Math.max(1f, scaledBlur), Shader.TileMode.CLAMP)
+        int preBlurPx = refract ? Math.min(blurRadiusPx, Math.round(1.5f * density)) : blurRadiusPx;
+        float scaledPreBlur = preBlurPx * blurScale;
+        blurEffect = preBlurPx > 0
+                ? RenderEffect.createBlurEffect(Math.max(1f, scaledPreBlur), Math.max(1f, scaledPreBlur), Shader.TileMode.CLAMP)
                 : null;
 
         if (!refract) {
@@ -635,20 +672,20 @@ final class LiquidGlassDrawable extends Drawable {
         shader.setFloatUniform("origin", pad, pad);
         shader.setFloatUniform("size", w - 2f * pad, h - 2f * pad);
         shader.setFloatUniform("radius", radius);
-        // Pressed, the iOS bar's rim bends over a wider band too.
-        shader.setFloatUniform("bezel", Math.min(radius, (southstar21 ? 20f : 22f + 12f * liquid) * density));
+        // Tight 10dp optical bezel matching iPhone's crisp edge bend without a thick blurry ring.
+        shader.setFloatUniform("bezel", Math.min(radius, (southstar21 ? 20f : 10f + 5f * liquid) * density));
         shader.setFloatUniform("strength", strength);
-        // Subtle fringe, a few px at the very rim at most; negative with strength so it follows
-        // the same direction.
-        shader.setFloatUniform("dispersion", Math.max(-3f * density, Math.min(3f * density, strength * 0.12f)));
-        // Vibrancy (125% by default); the southstar21 style's glass is a fifth more saturated.
-        shader.setFloatUniform("saturation", style.vibrancy * (southstar21 ? 1.2f : 1f));
-        // Measured on iOS Instagram: in dark mode the rim shows ~58% of what's beyond the edge,
-        // fading to the body's ~14% within a few dp. Light mode keeps a white edge instead, with
-        // a glare across the rounded ends.
-        shader.setFloatUniform("edgeClear", dark ? style.edgeClarity : 0f);
-        shader.setFloatUniform("edgeWidth", 3.5f * density);
-        shader.setFloatUniform("sideGlare", dark ? 0f : style.glare);
+        // Subtle chromatic dispersion along the curved rim.
+        shader.setFloatUniform("dispersion", Math.max(-2.0f * density, Math.min(2.0f * density, strength * 0.10f)));
+        // Dual-layer interior frosted blur (clears smoothly to 0 across the outer bezel).
+        shader.setFloatUniform("bodyBlur", Math.max(0f, blurRadiusPx - preBlurPx * 0.5f));
+        // Subtle vibrancy keeps refracted colors natural rather than neon.
+        shader.setFloatUniform("saturation", (dark ? 1.18f : 1.24f) * (southstar21 ? 1.2f : 1f));
+        // Dark mode keeps rich smoked glass all the way to the hairline border (no bright halo);
+        // light mode clears the outer rim so curved colors refract cleanly like crystal.
+        shader.setFloatUniform("edgeClear", dark ? 0.12f : 0.58f);
+        shader.setFloatUniform("edgeWidth", (dark ? 5.0f : 9.0f) * density);
+        shader.setFloatUniform("sideGlare", 0f);
         int material = materialColor(255);
         tintR = Color.red(material) / 255f;
         tintG = Color.green(material) / 255f;
@@ -698,30 +735,20 @@ final class LiquidGlassDrawable extends Drawable {
 
     /**
      * The edge as on iOS Instagram. Light mode: a crisp white line all around. Dark mode: a
-     * fine light line, brighter along the bottom than the top, and a soft glow rising inside
+     * fine light line, brightest along the top edge, and a soft glow rising inside
      * from the bottom edge.
      */
     private void drawRim(Canvas canvas, float radius) {
         if (dark) {
-            float glow = 5f * density;
-            if (edgeGlowShader == null || rimShader == null || shaderRim != style.rim) {
-                // Unit gradients (0..1 down the pill), sized and placed below with a matrix.
+            if (rimShader == null || shaderRim != style.rim) {
                 shaderRim = style.rim;
-                edgeGlowShader = new LinearGradient(0, 0, 0, 1,
-                        Color.argb(0, 0xFF, 0xFF, 0xFF), Color.argb(rimAlpha(0x1C), 0xFF, 0xFF, 0xFF),
-                        Shader.TileMode.CLAMP);
                 rimShader = new LinearGradient(0, 0, 0, 1,
-                        new int[]{Color.argb(rimAlpha(0x48), 0xFF, 0xFF, 0xFF),
-                                Color.argb(rimAlpha(0x0C), 0xFF, 0xFF, 0xFF),
-                                Color.argb(rimAlpha(0x66), 0xFF, 0xFF, 0xFF)},
+                        new int[]{Color.argb(rimAlpha(0x3C), 0xFF, 0xFF, 0xFF),
+                                Color.argb(rimAlpha(0x16), 0xFF, 0xFF, 0xFF),
+                                Color.argb(rimAlpha(0x28), 0xFF, 0xFF, 0xFF)},
                         new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
             }
-            shaderMatrix.setScale(1f, glow);
-            shaderMatrix.postTranslate(0f, pill.bottom - glow);
-            edgeGlowShader.setLocalMatrix(shaderMatrix);
-            edgeGlowPaint.setShader(edgeGlowShader);
-            canvas.drawRoundRect(pill, radius, radius, edgeGlowPaint);
-            rimPaint.setStrokeWidth(Math.max(1f, 0.6f * density));
+            rimPaint.setStrokeWidth(Math.max(1f, 0.60f * density));
             rimPaint.setColor(Color.WHITE);
             shaderMatrix.setScale(1f, pill.height());
             shaderMatrix.postTranslate(0f, pill.top);
@@ -729,13 +756,14 @@ final class LiquidGlassDrawable extends Drawable {
             rimPaint.setShader(rimShader);
         } else if (style.tiltLight) {
             // Dimmer than at rest, so the glint sliding along it stands out.
-            rimPaint.setStrokeWidth(Math.max(1f, 0.8f * density));
+            rimPaint.setStrokeWidth(Math.max(1f, 0.80f * density));
             rimPaint.setShader(null);
-            rimPaint.setColor(Color.argb(rimAlpha(0x99), 0xFF, 0xFF, 0xFF));
+            rimPaint.setColor(Color.argb(rimAlpha(0xAA), 0xFF, 0xFF, 0xFF));
         } else {
-            rimPaint.setStrokeWidth(Math.max(1f, 0.8f * density));
+            rimPaint.setStrokeWidth(Math.max(1f, 0.80f * density));
             rimPaint.setShader(null);
-            rimPaint.setColor(Color.argb(rimAlpha(0xF2), 0xFF, 0xFF, 0xFF));
+            // Crisp light-mode edge matching iOS 26 Liquid Glass.
+            rimPaint.setColor(Color.argb(rimAlpha(0xEC), 0xFF, 0xFF, 0xFF));
         }
         float half = rimPaint.getStrokeWidth() / 2f;
         rimRect.set(pill.left + half, pill.top + half, pill.right - half, pill.bottom - half);

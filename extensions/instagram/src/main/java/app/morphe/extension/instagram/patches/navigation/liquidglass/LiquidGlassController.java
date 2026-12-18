@@ -53,6 +53,11 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
     private SheetInsetFill sheetFill;
     /** The DM inbox's Instants stack, kept above the bar. Null in a preview. */
     private FloatingAboveBar instants;
+    /** Hides/shows the bar on vertical scroll. Null in a preview. */
+    private ScrollHideNav scrollHide;
+    /** iOS-style swipe depth for full-screen pagers (Reels, stories). Null in a preview. */
+    private PageFx pageFx;
+    private int scrollScanTick;
     private final int[] location = new int[2];
     /** How far the bar's container stops short of the screen bottom for the navigation bar. */
     private int bottomInset;
@@ -82,6 +87,12 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
     private View lastTab;
     /** After a page switch, the videos under the bar aren't copied for this long. */
     private static final long SWITCH_COPY_PAUSE_MS = 300;
+    /** Non-video overlay siblings (LithoView, caption, right rail) lifted above the pill on Reels. */
+    private final java.util.ArrayList<View> reelOverlays = new java.util.ArrayList<>();
+    private final java.util.IdentityHashMap<View, Float> overlayBaseTranslations = new java.util.IdentityHashMap<>();
+    private final java.util.IdentityHashMap<View, Float> overlayAppliedTranslations = new java.util.IdentityHashMap<>();
+    private long overlaysScannedAt;
+    private long overlaysEagerUntil;
 
     LiquidGlassController(ViewGroup bar, View shadow, boolean extendContent) {
         this(bar, shadow, extendContent, NavbarStyle::get);
@@ -146,7 +157,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
                     android.graphics.RectF pill = glass.getPill();
                     outline.setRoundRect(Math.round(pill.left), Math.round(pill.top),
                             Math.round(pill.right), Math.round(pill.bottom), glass.cornerRadius());
-                    outline.setAlpha(Math.min(1f, styleSource.get().shadow));
+                    outline.setAlpha(Math.min(1f, styleSource.get().shadow * 0.5f));
                 }
             });
             // Elevation (and the lens above it) is set from the Shadow setting in enforceGeometry().
@@ -163,10 +174,13 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         if (!preview) {
             instants = new FloatingAboveBar(bar.getRootView(),
                     LiquidGlassNavBar.findId(bar.getContext(), "direct_quick_snap_consumption_preview"));
+            pageFx = new PageFx();
         }
 
         android.view.Window window = BackdropSampler.windowOf(bar.getContext());
-        if (window != null && !preview) TouchRouter.install(window, lens);
+        if (window != null && !preview) {
+            TouchRouter.install(window, lens);
+        }
 
         if (!preview) REAL.add(this);
         bar.getViewTreeObserver().addOnPreDrawListener(this);
@@ -358,6 +372,17 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
                 return true;
             }
             setPaused(false);
+            if (scrollHide != null) {
+                scrollHide.setPaused(isReelsSelected());
+                if (++scrollScanTick % 30 == 0) {
+                    scrollHide.scan(bar.getRootView());
+                }
+                scrollHide.poll();
+            }
+            if (pageFx != null) {
+                boolean iosAnims = LiquidGlassNavBar.iosAnimations();
+                pageFx.onFrame(bar.getRootView(), iosAnims && isReelsSelected());
+            }
         }
         // Instagram's bar redraws its glass only on the frames where what's behind it changed (a
         // view below the bar invalidated, scrolled or moved). Invalidating it from here asks for
@@ -409,8 +434,11 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
                     // instead of up to a scan interval later (which popped it in and dropped a
                     // frame), and keep video copies off the render thread while it draws.
                     if (headerBlur != null) headerBlur.rescanSoon();
+                    if (scrollHide != null) scrollHide.show();
                     SurfaceSnapshots.pauseCopies(SWITCH_COPY_PAUSE_MS);
                     sampler.pause(SWITCH_COPY_PAUSE_MS);
+                    overlaysEagerUntil = android.os.SystemClock.uptimeMillis() + 1500;
+                    if (pageFx != null) pageFx.onTabSwitch();
                 }
             }
             if (headerBlur != null) {
@@ -418,7 +446,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
                     boolean shown = isBarShown();
                     if (shown && !barWasShown) headerBlur.rescanSoon();
                     barWasShown = shown;
-                    if (headerBlur.onPreDraw(isDark(), live)) relaidOut = true;
+                    if (headerBlur.onPreDraw(isDark(), live, isReelsSelected())) relaidOut = true;
                 } catch (Throwable t) {
                     // Keep the bar working if the header can't be handled.
                     headerBlur = null;
@@ -514,6 +542,8 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         }
 
         glass.setDark(isDark());
+        glass.setOverMedia(previewOverMedia != null ? previewOverMedia
+                : isReelsSelected() && LiquidGlassNavBar.effectsActive() && LiquidGlassNavBar.reelsClearGlass());
 
         if (shadow != null && shadow.getAlpha() != 0f) shadow.setAlpha(0f);
 
@@ -523,6 +553,300 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         enforceContentMargins();
         enforceEdgeBlurs(live);
         enforceFloating();
+        liftReelsOverlays();
+    }
+
+    /**
+     * Reels runs full-bleed under the glass pill so the live video refracts through the bar
+     * (never turning the bar black). Instagram renders the reel's caption, audio pill, and right
+     * rail in overlay sibling layers (LithoView / ComponentHost) drawn on top of the video player
+     * inside each ViewPager2 page. Walking up from each visible video surface (TextureView /
+     * SurfaceView) to its pager item root finds those non-video overlay siblings and nudges them
+     * above the pill with translationY (zero layout passes, zero frame skips).
+     */
+    private void liftReelsOverlays() {
+        boolean active = !preview && isReelsSelected() && contentBehindBar() && isBarShown();
+        if (!active) {
+            if (!reelOverlays.isEmpty()) {
+                for (View v : reelOverlays) restoreOverlay(v);
+                reelOverlays.clear();
+                overlayBaseTranslations.clear();
+                overlayAppliedTranslations.clear();
+            }
+            return;
+        }
+        if (bar.getHeight() <= 0 || bar.getTop() <= 0) return;
+        ViewGroup parent = (ViewGroup) bar.getParent();
+        parent.getLocationInWindow(location);
+        int pillTop = location[1] + bar.getTop() + Math.max(0, Math.round(glass.getPill().top));
+        int limit = pillTop - dp(10);
+        int windowBottom = bar.getRootView().getHeight();
+        if (windowBottom <= 0 || limit <= windowBottom / 2) return;
+
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean anyShown = false;
+        for (View v : reelOverlays) {
+            if (v.isAttachedToWindow() && v.isShown()) { anyShown = true; break; }
+        }
+        long interval = (!anyShown || now < overlaysEagerUntil) ? 150 : 350;
+        if (overlaysScannedAt == 0 || now - overlaysScannedAt >= interval) {
+            overlaysScannedAt = now;
+            scanReelsOverlays(windowBottom);
+        }
+        if (reelOverlays.isEmpty()) return;
+
+        int maxLift = Math.min(dp(140), Math.min(Math.max(0, windowBottom - limit),
+                bar.getHeight() + bottomInset + dp(16)));
+        int[] loc = new int[2];
+        for (View v : reelOverlays) {
+            if (!v.isAttachedToWindow() || !v.isShown() || v.getHeight() <= 0
+                    || !(v.getParent() instanceof View)) {
+                continue;
+            }
+            Float applied = overlayAppliedTranslations.get(v);
+            float cur = v.getTranslationY();
+            if (applied == null || Math.abs(cur - applied) >= 0.5f) {
+                // Never treat a previous negative lift as a new base: prevents stacked lifts from
+                // pushing a recycled Reel's author/caption off the top of the screen.
+                overlayBaseTranslations.put(v, Math.max(0f, cur));
+            }
+            float base = Math.max(0f, overlayBaseTranslations.get(v));
+            ((View) v.getParent()).getLocationInWindow(loc);
+            int rawBottom = loc[1] + v.getBottom();
+            int lift = 0;
+            // Only lift overlays on the currently visible page near the bottom edge;
+            // top headers (rawBottom <= limit) and off-screen prefetched pages stay untouched.
+            if (rawBottom > limit && rawBottom <= windowBottom + dp(40)) {
+                lift = Math.min(maxLift, rawBottom - limit);
+            }
+            float target = base - lift;
+            overlayAppliedTranslations.put(v, target);
+            if (target < -0.5f) unclipToPager(v);
+            if (Math.abs(cur - target) >= 0.5f) {
+                v.setTranslationY(target);
+            }
+        }
+    }
+
+    /**
+     * Reels captions often sit inside a tight bottom-anchored wrapper with {@code clipChildren=true}.
+     * Shifting the child upward via {@code translationY} would clip it invisible unless its
+     * ancestors up to the Reels pager boundary allow drawing outside their bounds.
+     */
+    private static void unclipToPager(View v) {
+        for (android.view.ViewParent p = v.getParent(); p instanceof ViewGroup; p = p.getParent()) {
+            ViewGroup g = (ViewGroup) p;
+            if (isPagerContainer(g)) break;
+            if (g.getClipChildren()) g.setClipChildren(false);
+            if (g.getClipToPadding()) g.setClipToPadding(false);
+        }
+    }
+
+    private void restoreOverlay(View v) {
+        Float base = overlayBaseTranslations.remove(v);
+        Float applied = overlayAppliedTranslations.remove(v);
+        if (base != null && applied != null) {
+            float cur = v.getTranslationY();
+            if (Math.abs(cur - applied) < 0.5f || (applied < -0.5f && cur < -0.5f)) {
+                v.setTranslationY(Math.max(0f, base));
+            }
+        }
+    }
+
+    /**
+     * Finds non-video overlay siblings drawn on top of visible Reel video surfaces inside
+     * {@link #managedContent}, stopping at the Reels pager/RecyclerView boundary so the fixed
+     * top header and video surfaces themselves are never moved.
+     */
+    private void scanReelsOverlays(int windowBottom) {
+        int rootWidth = bar.getRootView().getWidth();
+        int minVideoW = rootWidth > 0 ? rootWidth / 2 : dp(160);
+        int minVideoH = windowBottom > 0 ? windowBottom / 6 : dp(120);
+        java.util.ArrayList<View> videos = new java.util.ArrayList<>();
+        java.util.ArrayDeque<View> queue = new java.util.ArrayDeque<>();
+        java.util.IdentityHashMap<View, Boolean> roots = new java.util.IdentityHashMap<>();
+        for (View root : new java.util.ArrayList<>(managedContent.keySet())) {
+            if (root instanceof ViewGroup && root.getVisibility() == View.VISIBLE) {
+                roots.put(root, Boolean.TRUE);
+                queue.add(root);
+            }
+        }
+        int visited = 0;
+        int[] childLoc = new int[2];
+        while (!queue.isEmpty() && visited++ < 4000) {
+            View v = queue.poll();
+            if (v.getVisibility() != View.VISIBLE) continue;
+            if (isVideoSurface(v)) {
+                if (v.getWidth() >= minVideoW && v.getHeight() >= minVideoH) {
+                    videos.add(v);
+                }
+                continue;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View child = g.getChildAt(i);
+                    if (child.getVisibility() != View.VISIBLE) continue;
+                    if (rootWidth > 0 && child.getWidth() > 0) {
+                        child.getLocationInWindow(childLoc);
+                        if (childLoc[0] + child.getWidth() <= 0 || childLoc[0] >= rootWidth) continue;
+                    }
+                    queue.add(child);
+                }
+            }
+        }
+
+        java.util.ArrayList<View> found = new java.util.ArrayList<>();
+        java.util.IdentityHashMap<View, Boolean> seen = new java.util.IdentityHashMap<>();
+        int[] loc = new int[2];
+        for (View video : videos) {
+            video.getLocationInWindow(loc);
+            // Ignore off-screen prefetched video pages in ViewPager2.
+            if (loc[1] + video.getHeight() <= 0 || loc[1] >= windowBottom) continue;
+            View branch = video;
+            for (int depth = 0; depth < 14; depth++) {
+                android.view.ViewParent vp = branch.getParent();
+                if (!(vp instanceof ViewGroup)) break;
+                ViewGroup container = (ViewGroup) vp;
+                if (isPagerContainer(container)) break;
+                int branchIdx = container.indexOfChild(branch);
+                for (int i = 0; i < container.getChildCount(); i++) {
+                    if (i == branchIdx) continue;
+                    View sibling = container.getChildAt(i);
+                    if (sibling.getVisibility() != View.VISIBLE) continue;
+                    if (isFullSizeNonGroupOverlay(sibling, container)) continue;
+                    if (containsVideoSurface(sibling, 0)) continue;
+                    if (hasRelatedOverlay(found, sibling)) continue;
+                    if (seen.put(sibling, Boolean.TRUE) == null) found.add(sibling);
+                }
+                if (roots.containsKey(container)) break;
+                branch = container;
+            }
+        }
+
+        // A reel that is a photo carousel has no visible video surface (even when a prefetched
+        // neighbor page in ViewPager2 has one), so if the video-based walk found no overlays,
+        // fall back to picking bottom-anchored text/rail containers structurally.
+        if (found.isEmpty()) scanPhotoReelOverlays(windowBottom, seen, found);
+        for (View old : reelOverlays) {
+            if (!seen.containsKey(old)) restoreOverlay(old);
+        }
+        reelOverlays.clear();
+        reelOverlays.addAll(found);
+    }
+
+    /**
+     * Structural fallback for reels without a video surface (photo carousels): the caption block
+     * is a short, full-width container with text whose bottom edge sits on the page bottom, and
+     * the right rail is a narrow, tall one. Full-size children (the carousel itself) are skipped,
+     * and the outermost match wins so a whole block moves together.
+     */
+    private void scanPhotoReelOverlays(int windowBottom, java.util.IdentityHashMap<View, Boolean> seen,
+                                       java.util.ArrayList<View> found) {
+        int[] loc = new int[2];
+        java.util.ArrayDeque<View> queue = new java.util.ArrayDeque<>();
+        for (View root : new java.util.ArrayList<>(managedContent.keySet())) {
+            if (root instanceof ViewGroup && root.getVisibility() == View.VISIBLE) queue.add(root);
+        }
+        int visited = 0;
+        int rootWidth = bar.getRootView().getWidth();
+        while (!queue.isEmpty() && visited++ < 4000) {
+            View v = queue.poll();
+            if (v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) continue;
+            View parent = v.getParent() instanceof View ? (View) v.getParent() : null;
+            if (parent == null) continue;
+            parent.getLocationInWindow(loc);
+            if (rootWidth > 0) {
+                int left = loc[0] + v.getLeft();
+                if (left + v.getWidth() <= 0 || left >= rootWidth) continue;
+            }
+            int bottom = loc[1] + v.getBottom();
+            int refW = rootWidth > 0 ? rootWidth : parent.getWidth();
+            int refH = windowBottom > 0 ? windowBottom : parent.getHeight();
+            boolean onBottom = bottom > windowBottom - dp(160) && bottom <= windowBottom + dp(40);
+            boolean fullSize = v.getWidth() >= refW * 9 / 10
+                    && v.getHeight() >= refH * 3 / 5;
+            boolean narrowRightRail = refW > 0 && v.getWidth() <= refW * 2 / 5
+                    && (loc[0] + v.getLeft()) >= refW / 2;
+            if (onBottom && !fullSize && !containsVideoSurface(v, 0)
+                    && (containsText(v, 0) || narrowRightRail)
+                    && !hasRelatedOverlay(found, v)
+                    && seen.put(v, Boolean.TRUE) == null) {
+                found.add(v);
+                continue; // moved as one; its children come along
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View child = g.getChildAt(i);
+                    if (child.getVisibility() == View.VISIBLE) queue.add(child);
+                }
+            }
+        }
+    }
+
+    private static boolean containsText(View v, int depth) {
+        if (v instanceof android.widget.TextView) return true;
+        if (depth >= 8 || !(v instanceof ViewGroup)) return false;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            if (containsText(g.getChildAt(i), depth + 1)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasRelatedOverlay(java.util.List<View> existing, View candidate) {
+        for (int i = 0; i < existing.size(); i++) {
+            View other = existing.get(i);
+            if (other == candidate || isDescendantOf(candidate, other) || isDescendantOf(other, candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isDescendantOf(View child, View ancestor) {
+        for (android.view.ViewParent p = child.getParent(); p instanceof View; p = p.getParent()) {
+            if (p == ancestor) return true;
+        }
+        return false;
+    }
+
+    private static boolean isVideoSurface(View v) {
+        return v instanceof android.view.TextureView || v instanceof android.view.SurfaceView;
+    }
+
+    private static boolean isPagerContainer(ViewGroup g) {
+        for (Class<?> c = g.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            String n = c.getName();
+            if ("androidx.recyclerview.widget.RecyclerView".equals(n)
+                    || "android.support.v7.widget.RecyclerView".equals(n)
+                    || "androidx.viewpager2.widget.ViewPager2".equals(n)
+                    || "androidx.viewpager.widget.ViewPager".equals(n)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Full-size leaf views (video cover ImageView, full-screen tap layer) stay full-bleed. */
+    private static boolean isFullSizeNonGroupOverlay(View v, ViewGroup parent) {
+        if (v instanceof ViewGroup) return false;
+        int pw = parent.getWidth(), ph = parent.getHeight();
+        return pw > 0 && ph > 0 && v.getWidth() >= pw * 3 / 4 && v.getHeight() >= ph * 3 / 4;
+    }
+
+    private static boolean containsVideoSurface(View v, int depth) {
+        if (isVideoSurface(v)) return true;
+        if (depth >= 6 || !(v instanceof ViewGroup)) return false;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View child = g.getChildAt(i);
+            if (child.getVisibility() == View.VISIBLE && containsVideoSurface(child, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Keeps what Instagram pins to a page's bottom corner clear of the pill bar. */
@@ -661,6 +985,13 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         return false;
     }
 
+    /** Clearer glass over Reels or not, for the settings preview; null to follow Instagram. */
+    void forceOverMedia(Boolean overMedia) {
+        previewOverMedia = overMedia;
+    }
+
+    private Boolean previewOverMedia;
+
     /** Light or dark regardless of Instagram, for the settings preview; null to follow Instagram. */
     void forceDark(Boolean dark) {
         forcedDark = dark;
@@ -671,6 +1002,9 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
 
     private boolean isDark() {
         if (forcedDark != null) return forcedDark;
+        // Reels is always a dark surface with white tab icons even in light theme; Instagram 458
+        // doesn't always swap tab_bar's background to a black ColorDrawable on Reels.
+        if (isReelsSelected()) return true;
         Integer hint = glass.getHostColorHint();
         if (hint != null && Color.alpha(hint) > 0x80) {
             return luminance(hint) < 0.4f;
@@ -699,25 +1033,35 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
                 appliedForWidth = -1;
             }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                // 3dp at the default 50%; the lens stays just above the bar.
-                float elevation = 6f * density * style.shadow;
+                // 1.5dp at the default 50%; the lens stays just above the bar. A stronger
+                // elevation throws a grey smudge past the pill's sides and bottom on video.
+                float elevation = 3f * density * style.shadow;
                 bar.setElevation(elevation);
                 lens.setElevation(elevation + 0.1f);
                 bar.invalidateOutline();
             }
         }
 
-        // Instagram changed the padding itself (e.g. new insets): take its values as the new base.
-        if (bar.getPaddingLeft() != appliedPadLeft || bar.getPaddingTop() != appliedPadTop
-                || bar.getPaddingRight() != appliedPadRight || bar.getPaddingBottom() != appliedPadBottom) {
-            if (appliedPadLeft != -1) {
-                basePadLeft = bar.getPaddingLeft();
-                basePadTop = bar.getPaddingTop();
-                basePadRight = bar.getPaddingRight();
-                basePadBottom = bar.getPaddingBottom();
-            }
-            appliedForWidth = -1;
+        // Instagram changed the padding itself (e.g. new insets): update only the changed side(s)
+        // so our own gap/grow on paddingBottom is never absorbed into basePadBottom.
+        boolean paddingChanged = false;
+        if (bar.getPaddingLeft() != appliedPadLeft) {
+            if (appliedPadLeft != -1) basePadLeft = bar.getPaddingLeft();
+            paddingChanged = true;
         }
+        if (bar.getPaddingTop() != appliedPadTop) {
+            if (appliedPadTop != -1) basePadTop = bar.getPaddingTop();
+            paddingChanged = true;
+        }
+        if (bar.getPaddingRight() != appliedPadRight) {
+            if (appliedPadRight != -1) basePadRight = bar.getPaddingRight();
+            paddingChanged = true;
+        }
+        if (bar.getPaddingBottom() != appliedPadBottom) {
+            if (appliedPadBottom != -1) basePadBottom = bar.getPaddingBottom();
+            paddingChanged = true;
+        }
+        if (paddingChanged) appliedForWidth = -1;
 
         int gap = dp(style.bottomGapDp);
         ViewGroup.LayoutParams lp = bar.getLayoutParams();
@@ -843,17 +1187,20 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
     }
 
     /**
-     * Reels keeps its native insets and stops cleanly above the tab bar so overlays, playback
-     * controls, swiping, and comments stay untouched. Everywhere else content scrolls beneath the glass.
+     * Content scrolls beneath the glass so the pill blurs what's behind it. On Reels, when
+     * clearer glass is enabled, the video runs full-bleed beneath the pill so the glass never
+     * turns black over an empty bottom strip, while {@link #liftReelsOverlays} nudges the
+     * non-video overlay layers (caption, audio pill, right rail) above the pill.
      */
     private boolean contentBehindBar() {
-        return extendContent && !isReelsSelected();
+        return extendContent && (!isReelsSelected() || LiquidGlassNavBar.reelsClearGlass());
     }
 
     /** False while Instagram hides the bar (gone, collapsed or slid off screen). */
     private boolean isBarShown() {
         return bar.getVisibility() == View.VISIBLE && bar.getHeight() > 0
-                && bar.getTranslationY() < bar.getHeight();
+                && (bar.getTranslationY() < bar.getHeight()
+                || (scrollHide != null && scrollHide.isSliding()));
     }
 
     private boolean isReelsSelected() {
@@ -903,7 +1250,9 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
      * navigation bar again, or the reel's comment box ends up under the gesture pill.
      */
     private int contentMarginTarget() {
-        return !isBarShown() ? 0 : contentBehindBar() ? -bottomInset : appliedHeight;
+        if (!isBarShown()) return 0;
+        if (contentBehindBar()) return -bottomInset;
+        return appliedHeight > 0 ? appliedHeight : bar.getHeight();
     }
 
     /**
