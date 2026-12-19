@@ -1,6 +1,6 @@
 {
   "created_at": "2026-12-17T15:51:04",
-  "description": "Melo v0.1.8-dev.1 (Pre-release) for Instagram 458.0.0.58.163 (Morphe Patcher 2.8.2)\n\n#### New Features\n- feat(instagram): add account risk warning badge and red summary notices (`0f80dd0`)\n\n#### Bug Fixes\n- fix(glass): prevent Instants floating stack from shifting upward on theme change (`13e32f9`)\n- fix(theme): match splash colors with seed settings and guard legacy overrides (`ec2ed2c`)\n- fix(theme): use range invoke for splash theme hook (`e2eb09c`)\n- fix(theme): match splash screen to Light, Dark, AMOLED and Material You modes (`27adead`)\n\n#### Improvements\n- ci: add daily automated dev pre-release workflow (`2d54abf`)",
+  "description": "Meloneko v0.1.8-dev.1 (Pre-release) for Instagram 458.0.0.58.163 (Morphe Patcher 2.8.2)\n\n#### New Features\n- feat(instagram): add account risk warning badge and red summary notices (`0f80dd0`)\n\n#### Bug Fixes\n- fix(glass): prevent Instants floating stack from shifting upward on theme change (`13e32f9`)\n- fix(theme): match splash colors with seed settings and guard legacy overrides (`ec2ed2c`)\n- fix(theme): use range invoke for splash theme hook (`e2eb09c`)\n- fix(theme): match splash screen to Light, Dark, AMOLED and Material You modes (`27adead`)\n\n#### Improvements\n- ci: add daily automated dev pre-release workflow (`2d54abf`)",
   "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.1.8-dev.1/patches-0.1.8-dev.1.mpp",
   "signature_download_url": "",
   "version": "0.1.8-dev.1"

@@ -56,7 +56,7 @@ private object IgCdsBottomSheetDialogFingerprint : Fingerprint(
 val glassNavigationBarPatch =
     patch(
         name = "Glass navigation bar",
-        description = "Turns the bottom tab bar into a floating iOS 26 style Liquid Glass pill with live blur, edge refraction, header blur, Reels frosted strip, and glass sheets. Enable in Melo settings > Appearance.",
+        description = "Turns the bottom tab bar into a floating iOS 26 style Liquid Glass pill with live blur, edge refraction, header blur, Reels frosted strip, and glass sheets. Enable in Meloneko settings > Appearance.",
         default = true,
     ) {
         compatibleWith(COMPATIBILITY_INSTAGRAM)

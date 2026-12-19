@@ -35,6 +35,7 @@ private val optionalStockColors = setOf(
     "baseline_neutral_10_with_surface_tint_dark_alpha_14",
     "abc_decor_view_status_guard_light",
     "igds_primary_background",
+    "basel_splash_screen_background",
 )
 
 internal data class Api31BaseSnapshot(

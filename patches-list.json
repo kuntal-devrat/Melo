@@ -188,7 +188,7 @@
           "description": "A new package name for the patched app.",
           "required": true,
           "type": "java.lang.String (Kotlin reflection is not available)",
-          "default": "com.instagram.android.melo",
+          "default": "com.instagram.android.meloneko",
           "values": null
         },
         {
@@ -197,7 +197,7 @@
           "description": "A new app name (label). Entering \"Instagram\" will skip changing the app name.",
           "required": true,
           "type": "java.lang.String (Kotlin reflection is not available)",
-          "default": "Melo Instagram",
+          "default": "Meloneko Instagram",
           "values": null
         }
       ]
@@ -1161,7 +1161,7 @@
     },
     {
       "name": "Glass navigation bar",
-      "description": "Turns the bottom tab bar into a floating iOS 26 style Liquid Glass pill with live blur, edge refraction, header blur, Reels frosted strip, and glass sheets. Enable in Melo settings > Appearance.",
+      "description": "Turns the bottom tab bar into a floating iOS 26 style Liquid Glass pill with live blur, edge refraction, header blur, Reels frosted strip, and glass sheets. Enable in Meloneko settings > Appearance.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -2089,7 +2089,7 @@
     },
     {
       "name": "Rounded media corners in feed and story",
-      "description": "Rounds the corners of feed post media and stories, and optionally shows the next carousel page peeking in from the right edge. Turn the switches on in Melo settings > Story and > Posts.",
+      "description": "Rounds the corners of feed post media and stories, and optionally shows the next carousel page peeking in from the right edge. Turn the switches on in Meloneko settings > Story and > Posts.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -2292,7 +2292,7 @@
     },
     {
       "name": "Swipe through a chat's photos and posts",
-      "description": "Open a photo, video, or shared post from a chat and swipe up or down through the chat's other media in chat order. Starts off; enable in Melo Settings > Messages.",
+      "description": "Open a photo, video, or shared post from a chat and swipe up or down through the chat's other media in chat order. Starts off; enable in Meloneko Settings > Messages.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -2321,7 +2321,7 @@
     },
     {
       "name": "Swipe through a chat's reels",
-      "description": "Swiping up on a reel opened from a chat goes through other reels shared in that chat with working replies, can stop before suggested reels, skip your sent reels, point out messages sent after a reel, or block opening reels from chats. Starts off; enable in Melo Settings > Messages.",
+      "description": "Swiping up on a reel opened from a chat goes through other reels shared in that chat with working replies, can stop before suggested reels, skip your sent reels, point out messages sent after a reel, or block opening reels from chats. Starts off; enable in Meloneko Settings > Messages.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -2350,7 +2350,7 @@
     },
     {
       "name": "Theme",
-      "description": "On Android 12 and later, use Melo settings to customize Material You colors and toggle AMOLED",
+      "description": "On Android 12 and later, use Meloneko settings to customize Material You colors and toggle AMOLED",
       "default": true,
       "category": null,
       "compatiblePackages": [

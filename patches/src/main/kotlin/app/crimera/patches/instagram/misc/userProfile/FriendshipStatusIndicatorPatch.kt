@@ -10,6 +10,7 @@ import app.crimera.patches.instagram.entity.dialogbox.instagramDialogBoxEntity
 import app.crimera.patches.instagram.entity.profileinfo.ProfileUserInfoViewBinderFingerprint
 import app.crimera.patches.instagram.entity.profileinfo.profileInfoEntity
 import app.crimera.patches.instagram.entity.userdata.userDataEntity
+import app.crimera.patches.instagram.misc.download.reserveFreeRegisters
 import app.crimera.patches.instagram.misc.settings.settingsPatch
 import app.crimera.patches.instagram.utils.Constants.COMPATIBILITY_INSTAGRAM
 import app.crimera.patches.instagram.utils.Constants.FOLLOW_LIST_DATA_CLASS
@@ -19,6 +20,7 @@ import app.crimera.patches.instagram.utils.enableSettings
 import app.crimera.utils.changeString
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
+import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.fieldAccess
@@ -39,6 +41,20 @@ internal object BindInternalBadgeFingerprint : Fingerprint(
         string("bindInternalBadges"),
         // Internal badge view.
         fieldAccess(opcode = Opcode.IGET_OBJECT),
+    ),
+)
+
+internal object BindRestrictIndicator459Fingerprint : Fingerprint(
+    filters = listOf(
+        string("RestrictIndicatorViewBinder.bindRestrictIndicator"),
+        fieldAccess(opcode = Opcode.IGET_OBJECT),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, location = MatchAfterWithin(2)),
+        opcode(Opcode.INSTANCE_OF, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately()),
+        methodCall(name = "setVisibility", parameters = listOf("I"), returnType = "V", location = MatchAfterImmediately()),
+        methodCall(name = "getView", parameters = emptyList(), returnType = "Landroid/view/View;", location = MatchAfterImmediately()),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        opcode(Opcode.CHECK_CAST, location = MatchAfterImmediately()),
     ),
 )
 
@@ -102,26 +118,27 @@ val friendshipStatusIndicatorPatch =
             var profileInfoClassName: String
 
             // This fingerprint is used to identify the internal badge, which is used for displaying follow back status.
-            BindInternalBadgeFingerprint.let {
+            val profileInfoClassType = ProfileUserInfoViewBinderFingerprint.originalMethod.parameterTypes[1].toString()
+            val internalBadgeMatch = BindInternalBadgeFingerprint.matchOrNull()
+            if (internalBadgeMatch != null) {
                 val viewType = "Landroid/view/View;"
-                val parameterTypes = it.originalMethod.parameterTypes.map(CharSequence::toString)
+                val parameterTypes = internalBadgeMatch.originalMethod.parameterTypes.map(CharSequence::toString)
                 // Parameter registers, offset by one when the method is not static.
-                val thisOffset = if (AccessFlags.STATIC.isSet(it.originalMethod.accessFlags)) 0 else 1
+                val thisOffset = if (AccessFlags.STATIC.isSet(internalBadgeMatch.originalMethod.accessFlags)) 0 else 1
 
                 // Identify the profile info in the method parameter, which is later passed to our custom hook.
-                val profileInfoClassType = ProfileUserInfoViewBinderFingerprint.originalMethod.parameterTypes[1].toString()
                 val profileInfoParameter = parameterTypes.indexOf(profileInfoClassType) + thisOffset
 
                 // Identify the View parameter, which contents all the elements on profile view.
                 val viewParameter = parameterTypes.indexOf(viewType) + thisOffset
 
-                val internalBadgeField = it.instructionMatches.last().fieldReference
+                val internalBadgeField = internalBadgeMatch.instructionMatches.last().fieldReference
 
                 // Added instructions:
                 // Get the view  and check if its not null
                 // and then cast it to the profile model class*.
                 // class the indicator hook.
-                it.method.addInstructions(
+                internalBadgeMatch.method.addInstructions(
                     0,
                     """
                     invoke-virtual/range {p$viewParameter .. p$viewParameter}, $viewType->getTag()Ljava/lang/Object;
@@ -132,9 +149,28 @@ val friendshipStatusIndicatorPatch =
                     move-object/from16 v0, p$profileInfoParameter
                     invoke-static {v0, v2}, ${PATCHES_DESCRIPTOR}/userprofile/FriendshipStatusIndicator;->addFriendshipIndicator(Ljava/lang/Object;Ljava/lang/Object;)V
                     """.trimIndent(),
-                    ExternalLabel("cond_piko", it.method.getInstruction(0)),
+                    ExternalLabel("cond_piko", internalBadgeMatch.method.getInstruction(0)),
                 )
 
+                enableSettings("followBackIndicator")
+            } else {
+                val restrict = BindRestrictIndicator459Fingerprint.match()
+                val badgeField = restrict.instructionMatches[1].fieldReference
+                val method = restrict.method
+                val parameterTypes = method.parameterTypes.map(CharSequence::toString)
+                val thisOffset = if (AccessFlags.STATIC.isSet(method.accessFlags)) 0 else 1
+                val profileInfoParameter = parameterTypes.indexOf(profileInfoClassType) + thisOffset
+                val holderParameter = parameterTypes.indexOf(badgeField.definingClass) + thisOffset
+                val (infoReg, badgeReg) = method.reserveFreeRegisters(0, 2, 15)
+                method.addInstructions(
+                    0,
+                    """
+                    move-object/from16 v$infoReg, p$profileInfoParameter
+                    move-object/from16 v$badgeReg, p$holderParameter
+                    iget-object v$badgeReg, v$badgeReg, $badgeField
+                    invoke-static {v$infoReg, v$badgeReg}, ${PATCHES_DESCRIPTOR}/userprofile/FriendshipStatusIndicator;->addFriendshipIndicator(Ljava/lang/Object;Ljava/lang/Object;)V
+                    """.trimIndent(),
+                )
                 enableSettings("followBackIndicator")
             }
 

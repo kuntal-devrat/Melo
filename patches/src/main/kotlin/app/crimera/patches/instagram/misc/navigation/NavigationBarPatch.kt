@@ -33,6 +33,7 @@ import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patcher.util.smali.toInstruction
+import com.android.tools.smali.dexlib2.iface.Method
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -89,16 +90,16 @@ private object StartupFingerprint : Fingerprint(
     returnType = "V",
 )
 
-private object TabFragmentFactoryFingerprint : Fingerprint(
+private fun tabFragmentFactoryFingerprint(createHome: Method) = Fingerprint(
     isStatic = false,
     parameters = listOf(BUNDLE, "L", "L", STRING, STRING),
     returnType = "V",
     filters = listOf(
         string("IgTabHostFragmentFactory.loadTabFragment"),
         string("fragment_feed_switcher"),
-        methodCall(parameters = listOf("L"), returnType = FRAGMENT, opcode = Opcode.INVOKE_STATIC),
+        methodCall(reference = createHome),
         opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately()),
-        methodCall(parameters = listOf("L"), returnType = FRAGMENT, opcode = Opcode.INVOKE_STATIC),
+        methodCall(reference = createHome),
         opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately()),
     ),
 )
@@ -162,22 +163,11 @@ private fun installStartupFeeds() {
         """.trimIndent(),
     )
 
-    val factory = TabFragmentFactoryFingerprint.match()
-    val activity = factory.originalClassDef.instanceFields.singleOrNull { it.type == ACTIVITY }
-        ?: throw PatchException("Navigation fragment factory must have one owning Activity")
-    val calls = factory.instructionMatches.drop(2).chunked(2)
-    val createHome = calls.first().first().methodReference
-    if (calls.any { it.first().methodReference != createHome }) {
-        throw PatchException("Expected both Home tabs to share a fragment factory")
-    }
-
-    // The two Home tabs delegate to a static factory without an Activity or Bundle.
     // Keep its native switcher setup, including the container mode, for a requested startup feed.
     val home = Fingerprint(
-        definingClass = createHome.definingClass,
-        name = createHome.name,
-        parameters = createHome.parameterTypes.map(CharSequence::toString),
-        returnType = FRAGMENT,
+        isStatic = true,
+        parameters = listOf("L"),
+        returnType = "L",
         filters = listOf(
             methodCall(parameters = listOf(USER_SESSION_CLASS), returnType = "Z", opcode = Opcode.INVOKE_VIRTUAL),
             opcode(Opcode.MOVE_RESULT, MatchAfterImmediately()),
@@ -186,7 +176,13 @@ private fun installStartupFeeds() {
             string("main_feed_feed_switcher_container_mode"),
         ),
     ).match()
-    val createSwitcher = MutableMethod(home.originalMethod).apply {
+    val createHome = home.originalMethod
+    val factory = tabFragmentFactoryFingerprint(createHome).match()
+    val activity = factory.originalClassDef.instanceFields.singleOrNull { it.type == ACTIVITY }
+        ?: throw PatchException("Navigation fragment factory must have one owning Activity")
+    val calls = factory.instructionMatches.drop(2).chunked(2)
+
+    val createSwitcher = MutableMethod(createHome).apply {
         name = "pikoCreateFeedSwitcher"
         replaceInstruction(home.instructionMatches[2].index, "nop")
     }
