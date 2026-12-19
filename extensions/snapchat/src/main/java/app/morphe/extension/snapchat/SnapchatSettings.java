@@ -28,20 +28,26 @@ public final class SnapchatSettings {
     public static final String META_SETTINGS = "app.morphe.extension.snapchat.settings";
     public static final String META_AMOLED = "app.morphe.extension.snapchat.amoled";
     public static final String META_OPEN_CHATS = "app.morphe.extension.snapchat.open_chats";
+    public static final String META_SCREENSHOT_BYPASS = "app.morphe.extension.snapchat.screenshot_bypass";
 
     public static final String KEY_AMOLED = "amoled_theme";
+    public static final String KEY_MATERIAL_YOU = "material_you_theme";
+    public static final String KEY_SEED_COLOR = "material_you_seed";
     public static final String KEY_OPEN_CHATS = "open_chats_on_launch";
     public static final String KEY_HIDE_MAP = "hide_map_tab";
     public static final String KEY_HIDE_STORIES = "hide_stories_tab";
     public static final String KEY_HIDE_SPOTLIGHT = "hide_spotlight_tab";
     public static final String KEY_HIDE_MY_AI = "hide_my_ai";
     public static final String KEY_HIDE_TEAM = "hide_team_snapchat";
+    public static final String KEY_SCREENSHOT_BYPASS = "screenshot_detection_bypass";
 
     private static volatile SharedPreferences prefs;
     private static volatile boolean metaLoaded;
     private static volatile boolean hasSettingsPatch;
     private static volatile boolean hasAmoledPatch;
     private static volatile boolean hasOpenChatsPatch;
+    private static volatile boolean hasScreenshotBypassPatch;
+    private static volatile boolean screenshotBypassCached;
 
     private SnapchatSettings() {}
 
@@ -50,6 +56,8 @@ public final class SnapchatSettings {
         try {
             prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             loadMeta(app);
+            screenshotBypassCached = hasScreenshotBypassPatch
+                    && prefs.getBoolean(KEY_SCREENSHOT_BYPASS, false);
             if (hasSettingsPatch) {
                 registerShortcut(app);
             }
@@ -68,6 +76,7 @@ public final class SnapchatSettings {
                 hasSettingsPatch = info.metaData.getBoolean(META_SETTINGS, false);
                 hasAmoledPatch = info.metaData.getBoolean(META_AMOLED, false);
                 hasOpenChatsPatch = info.metaData.getBoolean(META_OPEN_CHATS, false);
+                hasScreenshotBypassPatch = info.metaData.getBoolean(META_SCREENSHOT_BYPASS, false);
             }
         } catch (Throwable ignored) {
         }
@@ -115,11 +124,35 @@ public final class SnapchatSettings {
         return p.getBoolean(key, defaultValue);
     }
 
+    public static void setScreenshotBypassEnabled(Context context, boolean enabled) {
+        SharedPreferences p = prefs(context);
+        if (p != null) {
+            p.edit().putBoolean(KEY_SCREENSHOT_BYPASS, enabled).apply();
+        }
+        screenshotBypassCached = hasScreenshotBypassPatch && enabled;
+    }
+
+    public static boolean isScreenshotBypassEnabled() {
+        return hasScreenshotBypassPatch && screenshotBypassCached;
+    }
+
     public static boolean isAmoledEnabled(Context context) {
         loadMeta(context);
         if (!hasAmoledPatch) return false;
         SharedPreferences p = prefs(context);
         return p == null || p.getBoolean(KEY_AMOLED, true);
+    }
+
+    public static boolean isMaterialYouEnabled(Context context) {
+        loadMeta(context);
+        if (!hasAmoledPatch) return false;
+        SharedPreferences p = prefs(context);
+        return p != null && p.getBoolean(KEY_MATERIAL_YOU, false);
+    }
+
+    public static int getSeedColor(Context context) {
+        SharedPreferences p = prefs(context);
+        return p != null ? p.getInt(KEY_SEED_COLOR, 0) : 0;
     }
 
     public static boolean isOpenChatsEnabled(Context context) {
@@ -147,11 +180,15 @@ public final class SnapchatSettings {
         return patchedDefault && getBoolean(KEY_HIDE_TEAM, true);
     }
 
-    public static boolean hasAmoledPatch() {
+    public static boolean hasThemePatch() {
         return hasAmoledPatch;
     }
 
     public static boolean hasOpenChatsPatch() {
         return hasOpenChatsPatch;
+    }
+
+    public static boolean hasScreenshotBypassPatch() {
+        return hasScreenshotBypassPatch;
     }
 }

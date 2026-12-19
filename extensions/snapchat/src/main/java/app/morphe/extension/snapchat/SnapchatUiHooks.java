@@ -1,5 +1,5 @@
 /*
- * Meloneko Snapchat runtime UI hooks (AMOLED black theme, Chats on launch, hide GenAI camera CTA).
+ * Meloneko Snapchat runtime UI hooks (Material You & AMOLED themes, Chats on launch, hide GenAI camera CTA).
  * See the included NOTICE file for GPLv3 §7(b) terms.
  */
 
@@ -21,7 +21,7 @@ import android.view.Window;
 
 import java.util.WeakHashMap;
 
-/** Activity lifecycle hooks for AMOLED black surfaces, Chats startup tab, and My AI CTA hiding. */
+/** Activity lifecycle hooks for Material You / AMOLED surfaces, Chats startup tab, and My AI CTA hiding. */
 public final class SnapchatUiHooks implements Application.ActivityLifecycleCallbacks {
     private static final int ID_CHAT_TAB = 0x7f0b11b8; // ngs_chat_icon_container (14.36.1.0)
     private static final String MAIN_ACTIVITY = "com.snap.mushroom.MainActivity";
@@ -41,17 +41,29 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
     public void onActivityResumed(Activity activity) {
         if (activity instanceof SnapchatSettingsActivity) return;
 
-        final boolean amoled = SnapchatSettings.isAmoledEnabled(activity) && isDarkTheme(activity);
+        final boolean amoled = SnapchatSettings.isAmoledEnabled(activity);
+        final boolean materialYou = SnapchatSettings.isMaterialYouEnabled(activity);
+        final boolean dark = isDarkTheme(activity);
+        final boolean themeActive = (amoled && dark) || materialYou;
         final boolean hideAi = UiChatList.shouldHideMyAi();
 
-        if (amoled) {
-            applyWindowAmoled(activity.getWindow());
-        }
-
-        if (amoled || hideAi) {
+        if (themeActive) {
+            int base = dark
+                    ? (materialYou ? SnapchatMaterialYou.darkSurfaceBase(activity, amoled) : 0xFF000000)
+                    : SnapchatMaterialYou.lightSurfaceBase(activity);
+            int elevated = dark
+                    ? (materialYou ? SnapchatMaterialYou.darkCardSurface(activity, amoled) : 0xFF080808)
+                    : SnapchatMaterialYou.lightCardSurface(activity);
+            applyWindowColors(activity.getWindow(), base);
             View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
             if (decor != null) {
-                walkViewTree(decor, amoled, hideAi, 0);
+                walkViewTree(decor, true, dark, base, elevated, hideAi, 0);
+                attachObserver(decor, activity);
+            }
+        } else if (hideAi) {
+            View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+            if (decor != null) {
+                walkViewTree(decor, false, dark, 0, 0, true, 0);
                 attachObserver(decor, activity);
             }
         }
@@ -84,10 +96,19 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
             long now = android.os.SystemClock.uptimeMillis();
             if (now - lastRun[0] < 120L) return;
             lastRun[0] = now;
-            boolean amoled = SnapchatSettings.isAmoledEnabled(activity) && isDarkTheme(activity);
+            boolean amoled = SnapchatSettings.isAmoledEnabled(activity);
+            boolean materialYou = SnapchatSettings.isMaterialYouEnabled(activity);
+            boolean dark = isDarkTheme(activity);
+            boolean themeActive = (amoled && dark) || materialYou;
             boolean hideAi = UiChatList.shouldHideMyAi();
-            if (amoled || hideAi) {
-                walkViewTree(decor, amoled, hideAi, 0);
+            if (themeActive || hideAi) {
+                int base = dark
+                        ? (materialYou ? SnapchatMaterialYou.darkSurfaceBase(activity, amoled) : 0xFF000000)
+                        : SnapchatMaterialYou.lightSurfaceBase(activity);
+                int elevated = dark
+                        ? (materialYou ? SnapchatMaterialYou.darkCardSurface(activity, amoled) : 0xFF080808)
+                        : SnapchatMaterialYou.lightCardSurface(activity);
+                walkViewTree(decor, themeActive, dark, base, elevated, hideAi, 0);
             }
         };
         decor.getViewTreeObserver().addOnGlobalLayoutListener(listener);
@@ -120,17 +141,25 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
         return false;
     }
 
-    private static void applyWindowAmoled(Window window) {
+    private static void applyWindowColors(Window window, int bgColor) {
         if (window == null) return;
-        window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
-        window.setStatusBarColor(Color.BLACK);
-        window.setNavigationBarColor(Color.BLACK);
+        window.setBackgroundDrawable(new ColorDrawable(bgColor));
+        window.setStatusBarColor(bgColor);
+        window.setNavigationBarColor(bgColor);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.setNavigationBarDividerColor(Color.BLACK);
+            window.setNavigationBarDividerColor(bgColor);
         }
     }
 
-    private static void walkViewTree(View v, boolean amoled, boolean hideAi, int depth) {
+    private static void walkViewTree(
+            View v,
+            boolean themeActive,
+            boolean dark,
+            int baseColor,
+            int elevatedColor,
+            boolean hideAi,
+            int depth
+    ) {
         if (v == null || depth > 14) return;
         if (hideAi && GENAI_CTA_VIEW.equals(v.getClass().getName())) {
             if (v.getVisibility() != View.GONE) {
@@ -138,22 +167,22 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
             }
             return;
         }
-        if (amoled) {
-            recolorIfDarkNeutral(v);
+        if (themeActive) {
+            recolorIfNeutralSurface(v, dark, baseColor, elevatedColor);
         }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0, n = g.getChildCount(); i < n; i++) {
-                walkViewTree(g.getChildAt(i), amoled, hideAi, depth + 1);
+                walkViewTree(g.getChildAt(i), themeActive, dark, baseColor, elevatedColor, hideAi, depth + 1);
             }
         }
     }
 
-    private static void recolorIfDarkNeutral(View v) {
+    private static void recolorIfNeutralSurface(View v, boolean dark, int baseColor, int elevatedColor) {
         Drawable bg = v.getBackground();
         if (bg instanceof ColorDrawable) {
             ColorDrawable cd = (ColorDrawable) bg;
-            int target = amoledReplacement(cd.getColor());
+            int target = surfaceReplacement(cd.getColor(), dark, baseColor, elevatedColor);
             if (target != 0 && target != cd.getColor()) {
                 v.setBackgroundColor(target);
             }
@@ -161,7 +190,7 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
             GradientDrawable gd = (GradientDrawable) bg;
             if (gd.getColor() != null) {
                 int color = gd.getColor().getDefaultColor();
-                int target = amoledReplacement(color);
+                int target = surfaceReplacement(color, dark, baseColor, elevatedColor);
                 if (target != 0 && target != color) {
                     gd.mutate();
                     gd.setColor(target);
@@ -170,16 +199,20 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
         }
     }
 
-    /** Maps opaque neutral dark-gray colors (#050505..#242424) to #000000 or #080808. */
-    private static int amoledReplacement(int color) {
+    /** Maps opaque neutral dark/light backgrounds to the active AMOLED / Material You surface. */
+    private static int surfaceReplacement(int color, boolean dark, int baseColor, int elevatedColor) {
         if (Color.alpha(color) < 235) return 0;
         int r = Color.red(color), g = Color.green(color), b = Color.blue(color);
         int max = Math.max(r, Math.max(g, b));
         int min = Math.min(r, Math.min(g, b));
         if (max - min > 14) return 0;
         int lum = (r + g + b) / 3;
-        if (lum < 0x05 || lum > 0x24) return 0;
-        return lum <= 0x16 ? 0xFF000000 : 0xFF080808;
+        if (dark) {
+            if (lum < 0x05 || lum > 0x24) return 0;
+            return lum <= 0x16 ? baseColor : elevatedColor;
+        }
+        if (lum < 0xE6) return 0;
+        return lum >= 0xF8 ? elevatedColor : baseColor;
     }
 
     @Override public void onActivityCreated(Activity activity, Bundle state) {}
