@@ -32,6 +32,16 @@ object TabListFingerprint : Fingerprint(
     },
 )
 
+// 14.36.1.0: Lppg0;->m(Lang0;Lpko;Lwij0;)V commits deck navigation; Lang0;->c() is destination Lsi90;.
+object DeckNavigateFingerprint : Fingerprint(
+    name = "m",
+    returnType = "V",
+    parameters = listOf("Lang0;", "Lpko;", "Lwij0;"),
+    custom = { _, classDef ->
+        classDef.type == "Lppg0;"
+    },
+)
+
 val tabListHookPatch =
     bytecodePatch {
         compatibleWith(COMPATIBILITY_SNAPCHAT)
@@ -46,6 +56,19 @@ val tabListHookPatch =
                 """
                 invoke-static {v0}, $UI_TABS->filter(Ljava/util/List;)Ljava/util/List;
                 move-result-object v0
+                """.trimIndent(),
+            )
+
+            DeckNavigateFingerprint.method.prepend(
+                """
+                invoke-virtual {p1}, Lang0;->c()Lsi90;
+                move-result-object v0
+                invoke-static {v0}, $UI_TABS->isHiddenPage(Ljava/lang/Object;)Z
+                move-result v0
+                if-eqz v0, :meloneko_allow_nav
+                return-void
+                :meloneko_allow_nav
+                nop
                 """.trimIndent(),
             )
         }
@@ -63,7 +86,7 @@ private fun hideTabs(mask: Int) =
 val removeMapTabPatch =
     snapBytecodePatch(
         name = "Remove Map tab",
-        description = "Removes the Map tab from the tab bar.",
+        description = "Removes the Map tab from the tab bar and blocks swiping to it.",
     ) {
         dependsOn(tabListHookPatch)
         execute { hideTabs(1) }
@@ -73,7 +96,7 @@ val removeMapTabPatch =
 val removeStoriesTabPatch =
     snapBytecodePatch(
         name = "Remove Stories tab",
-        description = "Removes the Stories tab from the tab bar.",
+        description = "Removes the Stories tab from the tab bar and blocks swiping to it.",
     ) {
         dependsOn(tabListHookPatch)
         execute { hideTabs(2) }
@@ -83,7 +106,7 @@ val removeStoriesTabPatch =
 val removeSpotlightTabPatch =
     snapBytecodePatch(
         name = "Remove Spotlight tab",
-        description = "Removes the Spotlight tab from the tab bar.",
+        description = "Removes the Spotlight tab from the tab bar and blocks swiping to it.",
     ) {
         dependsOn(tabListHookPatch)
         execute { hideTabs(4) }

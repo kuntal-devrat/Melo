@@ -11,7 +11,7 @@ import android.view.ViewGroup;
 import java.lang.reflect.Field;
 import java.util.regex.Pattern;
 
-/** Chat feed helpers: hides the "My AI" and "Team Snapchat" rows. */
+/** Chat feed and Hova top-bar helpers for hiding "My AI" and "Team Snapchat". */
 public final class UiChatList {
     private UiChatList() {}
 
@@ -29,12 +29,27 @@ public final class UiChatList {
         enabled |= mask;
     }
 
+    public static boolean isPatched(int mask) {
+        return (enabled & mask) != 0;
+    }
+
+    public static boolean shouldHideMyAi() {
+        return SnapchatSettings.isHideMyAiEnabled((enabled & MY_AI) != 0);
+    }
+
+    /** Returns true when Lge7;->start() should skip the Hova top-bar GenAI button activator (case 1). */
+    public static boolean shouldSkipHovaGenAi(int activatorCase) {
+        return activatorCase == 1 && shouldHideMyAi();
+    }
+
     private static boolean isHidden(Object feedRow) {
         if (feedRow == null) return false;
-        int mask = enabled;
+        boolean hideMyAi = shouldHideMyAi();
+        boolean hideTeam = SnapchatSettings.isHideTeamEnabled((enabled & TEAM_SNAPCHAT) != 0);
+        if (!hideMyAi && !hideTeam) return false;
         String text = feedRow.toString();
-        return ((mask & MY_AI) != 0 && MY_AI_ROW.matcher(text).find())
-                || ((mask & TEAM_SNAPCHAT) != 0 && TEAM_ROW.matcher(text).find());
+        return (hideMyAi && MY_AI_ROW.matcher(text).find())
+                || (hideTeam && TEAM_ROW.matcher(text).find());
     }
 
     private static Object field(Object owner, String name) {
