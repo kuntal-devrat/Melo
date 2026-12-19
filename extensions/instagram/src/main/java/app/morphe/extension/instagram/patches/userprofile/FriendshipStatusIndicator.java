@@ -87,6 +87,7 @@ public class FriendshipStatusIndicator {
             String indicatorIconDrawable
     ) {
         TextView friendshipStatusTextView = new TextView(context);
+        friendshipStatusTextView.setId(View.generateViewId());
         bindStatusTextView(friendshipStatusTextView, userFriendshipStatus, text,
                 indicatorColorHex, indicatorIconDrawable);
         return friendshipStatusTextView;
@@ -185,6 +186,9 @@ public class FriendshipStatusIndicator {
 
             TextView existingStatus = viewGroup.findViewWithTag(STATUS_TAG);
             if (existingStatus != null) {
+                if (existingStatus.getId() == View.NO_ID) {
+                    existingStatus.setId(View.generateViewId());
+                }
                 bindStatusTextView(existingStatus, userFriendshipStatus, text,
                         indicatorColorHex, indicatorIconDrawable);
                 return;
