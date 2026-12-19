@@ -26,6 +26,8 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
     private static final int ID_CHAT_TAB = 0x7f0b11b8; // ngs_chat_icon_container (14.36.1.0)
     private static final String MAIN_ACTIVITY = "com.snap.mushroom.MainActivity";
     private static final String GENAI_CTA_VIEW = "com.snap.lenses.camera.cta.DefaultGenAiCtaView";
+    private static final String VIDEO_PLAYER_VIEW = "com.snap.opera.shared.view.TextureVideoViewPlayer";
+    private static final String PHOTO_VIEW = "com.snap.opera.view.FitWidthImageView";
 
     private static boolean openChatsHandled;
     private static final WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener> listeners =
@@ -46,7 +48,9 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
         final boolean dark = isDarkTheme(activity);
         final boolean themeActive = (amoled && dark) || materialYou;
         final boolean hideAi = UiChatList.shouldHideMyAi();
+        final boolean dlEnabled = SnapchatSettings.isDownloadButtonEnabled(activity);
 
+        View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
         if (themeActive) {
             int base = dark
                     ? (materialYou ? SnapchatMaterialYou.darkSurfaceBase(activity, amoled) : 0xFF000000)
@@ -55,15 +59,17 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
                     ? (materialYou ? SnapchatMaterialYou.darkCardSurface(activity, amoled) : 0xFF080808)
                     : SnapchatMaterialYou.lightCardSurface(activity);
             applyWindowColors(activity.getWindow(), base);
-            View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
             if (decor != null) {
-                walkViewTree(decor, true, dark, base, elevated, hideAi, 0);
+                boolean[] foundMedia = {false};
+                walkViewTree(decor, true, dark, base, elevated, hideAi, dlEnabled, foundMedia, 0);
+                SnapchatMediaSaver.updateOverlay(activity, decor, foundMedia[0]);
                 attachObserver(decor, activity);
             }
-        } else if (hideAi) {
-            View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+        } else if (hideAi || dlEnabled) {
             if (decor != null) {
-                walkViewTree(decor, false, dark, 0, 0, true, 0);
+                boolean[] foundMedia = {false};
+                walkViewTree(decor, false, dark, 0, 0, hideAi, dlEnabled, foundMedia, 0);
+                SnapchatMediaSaver.updateOverlay(activity, decor, foundMedia[0]);
                 attachObserver(decor, activity);
             }
         }
@@ -101,14 +107,17 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
             boolean dark = isDarkTheme(activity);
             boolean themeActive = (amoled && dark) || materialYou;
             boolean hideAi = UiChatList.shouldHideMyAi();
-            if (themeActive || hideAi) {
+            boolean dlEnabled = SnapchatSettings.isDownloadButtonEnabled(activity);
+            if (themeActive || hideAi || dlEnabled) {
                 int base = dark
                         ? (materialYou ? SnapchatMaterialYou.darkSurfaceBase(activity, amoled) : 0xFF000000)
                         : SnapchatMaterialYou.lightSurfaceBase(activity);
                 int elevated = dark
                         ? (materialYou ? SnapchatMaterialYou.darkCardSurface(activity, amoled) : 0xFF080808)
                         : SnapchatMaterialYou.lightCardSurface(activity);
-                walkViewTree(decor, themeActive, dark, base, elevated, hideAi, 0);
+                boolean[] foundMedia = {false};
+                walkViewTree(decor, themeActive, dark, base, elevated, hideAi, dlEnabled, foundMedia, 0);
+                SnapchatMediaSaver.updateOverlay(activity, decor, foundMedia[0]);
             }
         };
         decor.getViewTreeObserver().addOnGlobalLayoutListener(listener);
@@ -158,14 +167,28 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
             int baseColor,
             int elevatedColor,
             boolean hideAi,
+            boolean dlEnabled,
+            boolean[] foundMedia,
             int depth
     ) {
-        if (v == null || depth > 14) return;
-        if (hideAi && GENAI_CTA_VIEW.equals(v.getClass().getName())) {
+        if (v == null || depth > 16) return;
+        String clsName = v.getClass().getName();
+        if (hideAi && GENAI_CTA_VIEW.equals(clsName)) {
             if (v.getVisibility() != View.GONE) {
                 v.setVisibility(View.GONE);
             }
             return;
+        }
+        if (dlEnabled && v.getVisibility() == View.VISIBLE) {
+            if (VIDEO_PLAYER_VIEW.equals(clsName) && v.getWidth() > 200 && v.getHeight() > 200) {
+                foundMedia[0] = true;
+            } else if (PHOTO_VIEW.equals(clsName) && v instanceof android.widget.ImageView) {
+                SnapchatMediaSaver.onImageViewVisible((android.widget.ImageView) v);
+                if (((android.widget.ImageView) v).getDrawable() != null
+                        && v.getWidth() > 200 && v.getHeight() > 200) {
+                    foundMedia[0] = true;
+                }
+            }
         }
         if (themeActive) {
             recolorIfNeutralSurface(v, dark, baseColor, elevatedColor);
@@ -173,7 +196,7 @@ public final class SnapchatUiHooks implements Application.ActivityLifecycleCallb
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0, n = g.getChildCount(); i < n; i++) {
-                walkViewTree(g.getChildAt(i), themeActive, dark, baseColor, elevatedColor, hideAi, depth + 1);
+                walkViewTree(g.getChildAt(i), themeActive, dark, baseColor, elevatedColor, hideAi, dlEnabled, foundMedia, depth + 1);
             }
         }
     }

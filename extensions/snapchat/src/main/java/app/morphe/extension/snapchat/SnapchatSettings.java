@@ -29,6 +29,7 @@ public final class SnapchatSettings {
     public static final String META_AMOLED = "app.morphe.extension.snapchat.amoled";
     public static final String META_OPEN_CHATS = "app.morphe.extension.snapchat.open_chats";
     public static final String META_SCREENSHOT_BYPASS = "app.morphe.extension.snapchat.screenshot_bypass";
+    public static final String META_DOWNLOADS = "app.morphe.extension.snapchat.media_downloads";
 
     public static final String KEY_AMOLED = "amoled_theme";
     public static final String KEY_MATERIAL_YOU = "material_you_theme";
@@ -40,6 +41,7 @@ public final class SnapchatSettings {
     public static final String KEY_HIDE_MY_AI = "hide_my_ai";
     public static final String KEY_HIDE_TEAM = "hide_team_snapchat";
     public static final String KEY_SCREENSHOT_BYPASS = "screenshot_detection_bypass";
+    public static final String KEY_DOWNLOAD_BUTTON = "media_download_button";
 
     private static volatile SharedPreferences prefs;
     private static volatile boolean metaLoaded;
@@ -47,6 +49,7 @@ public final class SnapchatSettings {
     private static volatile boolean hasAmoledPatch;
     private static volatile boolean hasOpenChatsPatch;
     private static volatile boolean hasScreenshotBypassPatch;
+    private static volatile boolean hasDownloadsPatch;
     private static volatile boolean screenshotBypassCached;
 
     private SnapchatSettings() {}
@@ -77,6 +80,7 @@ public final class SnapchatSettings {
                 hasAmoledPatch = info.metaData.getBoolean(META_AMOLED, false);
                 hasOpenChatsPatch = info.metaData.getBoolean(META_OPEN_CHATS, false);
                 hasScreenshotBypassPatch = info.metaData.getBoolean(META_SCREENSHOT_BYPASS, false);
+                hasDownloadsPatch = info.metaData.getBoolean(META_DOWNLOADS, false);
             }
         } catch (Throwable ignored) {
         }
@@ -190,5 +194,16 @@ public final class SnapchatSettings {
 
     public static boolean hasScreenshotBypassPatch() {
         return hasScreenshotBypassPatch;
+    }
+
+    public static boolean hasDownloadsPatch() {
+        return hasDownloadsPatch;
+    }
+
+    public static boolean isDownloadButtonEnabled(Context context) {
+        loadMeta(context);
+        if (!hasDownloadsPatch) return false;
+        SharedPreferences p = prefs(context);
+        return p == null || p.getBoolean(KEY_DOWNLOAD_BUTTON, true);
     }
 }

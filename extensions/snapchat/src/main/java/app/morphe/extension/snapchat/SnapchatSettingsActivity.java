@@ -151,6 +151,16 @@ public final class SnapchatSettingsActivity extends Activity {
                 null, UiChatList.isPatched(UiChatList.TEAM_SNAPCHAT), true, d, dividerColor, false, null);
         content.addView(chatCard);
 
+        // Media & Downloads
+        addSectionHeader(content, "MEDIA & DOWNLOADS", d);
+        LinearLayout mediaCard = createCard(cardColor, d);
+        addSwitchRow(mediaCard, prefs, SnapchatSettings.KEY_DOWNLOAD_BUTTON,
+                "1-click download button",
+                "Shows a floating download button on Spotlight, Stories, and Snaps to save locally into Gallery without notifying.",
+                "Higher account/DMCA risk if used to save private Snaps without consent.",
+                SnapchatSettings.hasDownloadsPatch(), true, d, dividerColor, false, null);
+        content.addView(mediaCard);
+
         // Privacy & Security (with risk warning)
         addSectionHeader(content, "PRIVACY & SECURITY", d);
         LinearLayout privacyCard = createCard(cardColor, d);
