@@ -25,7 +25,7 @@ import app.morphe.extension.shared.Logger;
 public class PikoInstantsDb extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "piko_instants_vault.db";
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
     private static final String TABLE = "saved_instants";
 
     private static final String COL_ID = "media_id";
@@ -38,6 +38,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
     private static final String COL_EXPIRES_AT = "expires_at";
     private static final String COL_TAKEN_AT = "taken_at_ms";
     private static final String COL_SHORTCODE = "shortcode";
+    private static final String COL_DEDUP_KEY = "dedup_key";
 
     private static volatile PikoInstantsDb sInstance;
 
@@ -65,7 +66,8 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
                 COL_USERID + " TEXT, " +
                 COL_EXPIRES_AT + " INTEGER DEFAULT 0, " +
                 COL_TAKEN_AT + " INTEGER, " +
-                COL_SHORTCODE + " TEXT" +
+                COL_SHORTCODE + " TEXT, " +
+                COL_DEDUP_KEY + " TEXT" +
             ")"
         );
     }
@@ -93,15 +95,80 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_TAKEN_AT + " INTEGER");
             db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_SHORTCODE + " TEXT");
         }
+        if (oldVersion < 5) {
+            try {
+                db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_DEDUP_KEY + " TEXT");
+            } catch (Throwable t) {
+                Logger.printException(() -> "PikoInstantsDb.onUpgrade v5 failed", t);
+            }
+            backfillAndDeduplicate(db);
+        }
     }
 
-    /** Records an instant, ignoring duplicates (same media id). Best-effort — never throws. */
+    /** Canonical asset key for deduping captures whose media_id changes across opens. */
+    public static String dedupKey(String imageUrl, String videoUrl, boolean isVideo) {
+        String playback = isVideo && videoUrl != null && !videoUrl.isEmpty() ? videoUrl : imageUrl;
+        String key = MediaUrls.assetKey(playback);
+        if (key != null) return (isVideo ? "v:" : "i:") + key;
+        if (isVideo && imageUrl != null && !imageUrl.isEmpty()) {
+            String thumbKey = MediaUrls.assetKey(imageUrl);
+            if (thumbKey != null) return "v:" + thumbKey;
+        }
+        return null;
+    }
+
+    private static boolean isEmpty(String value) {
+        return value == null || value.isEmpty();
+    }
+
+    private static boolean isExpiredAt(long expiresAt, long now) {
+        return expiresAt > 0 && expiresAt <= now;
+    }
+
+    /** Records an instant, ignoring duplicates by media id or canonical CDN asset. Best-effort. */
     public void insertOrIgnore(String mediaId, String username, String userId, String imageUrl,
                                String videoUrl, boolean isVideo, Long takenAtMillis, String shortcode) {
         if (mediaId == null || mediaId.isEmpty()) return;
         try {
+            SQLiteDatabase db = getWritableDatabase();
             String playbackUrl = isVideo && videoUrl != null && !videoUrl.isEmpty()
                     ? videoUrl : imageUrl;
+            long expiresAt = MediaUrls.expiresAt(playbackUrl);
+            long now = System.currentTimeMillis();
+            String key = dedupKey(imageUrl, videoUrl, isVideo);
+
+            // Same media_id: only backfill missing sender metadata.
+            try (Cursor c = db.query(
+                    TABLE,
+                    new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_EXPIRES_AT, COL_DEDUP_KEY},
+                    COL_ID + "=?",
+                    new String[]{mediaId},
+                    null, null, null, "1")) {
+                if (c.moveToFirst()) {
+                    mergeIntoExisting(db, c.getString(0), c.getString(1), c.getString(2),
+                            c.getLong(3), c.getString(4), username, userId, imageUrl, videoUrl,
+                            isVideo, expiresAt, now, takenAtMillis, shortcode, key);
+                    return;
+                }
+            }
+
+            // Different media_id but same underlying CDN asset: dedupe and optionally refresh/backfill.
+            if (key != null) {
+                try (Cursor c = db.query(
+                        TABLE,
+                        new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_EXPIRES_AT, COL_DEDUP_KEY},
+                        COL_DEDUP_KEY + "=?",
+                        new String[]{key},
+                        null, null, COL_TS + " DESC", "1")) {
+                    if (c.moveToFirst()) {
+                        mergeIntoExisting(db, c.getString(0), c.getString(1), c.getString(2),
+                                c.getLong(3), c.getString(4), username, userId, imageUrl, videoUrl,
+                                isVideo, expiresAt, now, takenAtMillis, shortcode, key);
+                        return;
+                    }
+                }
+            }
+
             ContentValues cv = new ContentValues();
             cv.put(COL_ID, mediaId);
             cv.put(COL_USERNAME, username);
@@ -109,14 +176,129 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
             cv.put(COL_IMAGE_URL, imageUrl);
             cv.put(COL_VIDEO_URL, videoUrl);
             cv.put(COL_IS_VIDEO, isVideo ? 1 : 0);
-            cv.put(COL_TS, System.currentTimeMillis());
-            cv.put(COL_EXPIRES_AT, MediaUrls.expiresAt(playbackUrl));
+            cv.put(COL_TS, now);
+            cv.put(COL_EXPIRES_AT, expiresAt);
             cv.put(COL_TAKEN_AT, takenAtMillis);
             cv.put(COL_SHORTCODE, shortcode);
-            getWritableDatabase().insertWithOnConflict(
-                TABLE, null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+            cv.put(COL_DEDUP_KEY, key);
+            db.insertWithOnConflict(TABLE, null, cv, SQLiteDatabase.CONFLICT_IGNORE);
         } catch (Throwable t) {
             Logger.printException(() -> "PikoInstantsDb.insertOrIgnore failed", t);
+        }
+    }
+
+    private static void mergeIntoExisting(SQLiteDatabase db, String existingId,
+                                          String existingUsername, String existingUserId,
+                                          long existingExpiresAt, String existingKey,
+                                          String username, String userId, String imageUrl,
+                                          String videoUrl, boolean isVideo, long newExpiresAt,
+                                          long now, Long takenAtMillis, String shortcode,
+                                          String key) {
+        ContentValues updates = new ContentValues();
+        if (isEmpty(existingUsername) && !isEmpty(username)) updates.put(COL_USERNAME, username);
+        if (isEmpty(existingUserId) && !isEmpty(userId)) updates.put(COL_USERID, userId);
+        if (isEmpty(existingKey) && !isEmpty(key)) updates.put(COL_DEDUP_KEY, key);
+        if (isExpiredAt(existingExpiresAt, now) && !isExpiredAt(newExpiresAt, now)) {
+            updates.put(COL_IMAGE_URL, imageUrl);
+            updates.put(COL_VIDEO_URL, videoUrl);
+            updates.put(COL_IS_VIDEO, isVideo ? 1 : 0);
+            updates.put(COL_EXPIRES_AT, newExpiresAt);
+            updates.put(COL_TS, now);
+            if (takenAtMillis != null) updates.put(COL_TAKEN_AT, takenAtMillis);
+            if (!isEmpty(shortcode)) updates.put(COL_SHORTCODE, shortcode);
+        }
+        if (updates.size() > 0) {
+            db.update(TABLE, updates, COL_ID + "=?", new String[]{existingId});
+        }
+    }
+
+    /** Backfills dedup keys and removes duplicate rows sharing the same CDN asset. */
+    public int deduplicate() {
+        try {
+            return backfillAndDeduplicate(getWritableDatabase());
+        } catch (Throwable t) {
+            Logger.printException(() -> "PikoInstantsDb.deduplicate failed", t);
+            return 0;
+        }
+    }
+
+    private static int backfillAndDeduplicate(SQLiteDatabase db) {
+        int removed = 0;
+        long now = System.currentTimeMillis();
+        java.util.Map<String, Keeper> keepers = new java.util.HashMap<>();
+        try (Cursor c = db.query(
+                TABLE,
+                new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_IMAGE_URL, COL_VIDEO_URL,
+                        COL_IS_VIDEO, COL_EXPIRES_AT, COL_DEDUP_KEY},
+                null, null, null, null, COL_TS + " DESC")) {
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                String username = c.getString(1);
+                String userId = c.getString(2);
+                String imageUrl = c.getString(3);
+                String videoUrl = c.getString(4);
+                boolean isVideo = c.getInt(5) == 1;
+                long expiresAt = c.getLong(6);
+                String storedKey = c.getString(7);
+                String key = !isEmpty(storedKey) ? storedKey : dedupKey(imageUrl, videoUrl, isVideo);
+                if (key == null) continue;
+
+                Keeper existing = keepers.get(key);
+                if (existing == null) {
+                    if (isEmpty(storedKey)) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(COL_DEDUP_KEY, key);
+                        db.update(TABLE, cv, COL_ID + "=?", new String[]{id});
+                    }
+                    keepers.put(key, new Keeper(id, username, userId, expiresAt));
+                    continue;
+                }
+
+                boolean existingExpired = isExpiredAt(existing.expiresAt, now);
+                boolean currentExpired = isExpiredAt(expiresAt, now);
+                if (existingExpired && !currentExpired) {
+                    ContentValues cv = new ContentValues();
+                    if (isEmpty(username) && !isEmpty(existing.username)) cv.put(COL_USERNAME, existing.username);
+                    if (isEmpty(userId) && !isEmpty(existing.userId)) cv.put(COL_USERID, existing.userId);
+                    if (isEmpty(storedKey)) cv.put(COL_DEDUP_KEY, key);
+                    if (cv.size() > 0) db.update(TABLE, cv, COL_ID + "=?", new String[]{id});
+                    db.delete(TABLE, COL_ID + "=?", new String[]{existing.id});
+                    keepers.put(key, new Keeper(id,
+                            !isEmpty(username) ? username : existing.username,
+                            !isEmpty(userId) ? userId : existing.userId,
+                            expiresAt));
+                } else {
+                    ContentValues cv = new ContentValues();
+                    if (isEmpty(existing.username) && !isEmpty(username)) {
+                        cv.put(COL_USERNAME, username);
+                        existing.username = username;
+                    }
+                    if (isEmpty(existing.userId) && !isEmpty(userId)) {
+                        cv.put(COL_USERID, userId);
+                        existing.userId = userId;
+                    }
+                    if (cv.size() > 0) db.update(TABLE, cv, COL_ID + "=?", new String[]{existing.id});
+                    db.delete(TABLE, COL_ID + "=?", new String[]{id});
+                }
+                removed++;
+            }
+        } catch (Throwable t) {
+            Logger.printException(() -> "PikoInstantsDb.backfillAndDeduplicate failed", t);
+        }
+        return removed;
+    }
+
+    private static final class Keeper {
+        final String id;
+        String username;
+        String userId;
+        final long expiresAt;
+
+        Keeper(String id, String username, String userId, long expiresAt) {
+            this.id = id;
+            this.username = username;
+            this.userId = userId;
+            this.expiresAt = expiresAt;
         }
     }
 

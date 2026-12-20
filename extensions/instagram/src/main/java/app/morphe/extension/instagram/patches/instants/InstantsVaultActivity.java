@@ -193,6 +193,7 @@ public final class InstantsVaultActivity {
 
             PikoInstantsDb db = PikoInstantsDb.getInstance(activity);
             db.purgeExpired();
+            db.deduplicate();
             items = db.getAll();
             pruneThumbCache();
 

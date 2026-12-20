@@ -68,6 +68,10 @@ public class SettingsStatus {
     public static void viewDmAnonymously() {
         viewDmAnonymously = true;
     }
+    public static boolean keepChatsReadLocally = false;
+    public static void keepChatsReadLocally() {
+        keepChatsReadLocally = true;
+    }
     public static boolean markAsReadAfterReply = false;
     public static void markAsReadAfterReply() {
         markAsReadAfterReply = true;
@@ -77,7 +81,7 @@ public class SettingsStatus {
         saveDeletedMessages = true;
     }
     public static boolean ghostSection() {
-        return (viewStoriesAnonymously || pauseReelsWatchHistory || viewLiveAnonymously || disableScreenshotDetection || disableTypingStatus || viewDmAnonymously || markAsReadAfterReply);
+        return (viewStoriesAnonymously || pauseReelsWatchHistory || viewLiveAnonymously || disableScreenshotDetection || disableTypingStatus || viewDmAnonymously || keepChatsReadLocally || markAsReadAfterReply);
     }
 
     //DM section
@@ -472,6 +476,7 @@ public class SettingsStatus {
         FLAGS.put(str("piko_focus_lock"), SettingsStatus.focusLock);
 
         FLAGS.put(str("piko_view_dm_anonymously"),SettingsStatus.viewDmAnonymously);
+        FLAGS.put(str("piko_keep_chats_read_locally"), SettingsStatus.keepChatsReadLocally);
         FLAGS.put(str("piko_mark_as_read_after_reply"), SettingsStatus.markAsReadAfterReply);
         FLAGS.put(str("piko_save_deleted_messages"),SettingsStatus.saveDeletedMessages);
         FLAGS.put(str("piko_show_deleted_messages_in_chat"),SettingsStatus.saveDeletedMessages);
