@@ -1,0 +1,84 @@
+/*
+ * Copyright (C) 2026 piko <https://github.com/crimera/piko>
+ *
+ * See the included NOTICE file for GPLv3 §7(b) terms that apply to this code.
+ */
+
+package app.morphe.extension.instagram.patches.dm;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 30, manifest = Config.NONE)
+public class KeepChatsReadLocallyTest {
+    private SharedPreferences prefs;
+
+    @Before
+    public void setUp() {
+        prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences(KeepChatsReadLocally.PREFS_FILE, Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+    }
+
+    @Test
+    public void persistsAcrossStoreInstancesAndRespectsNewerMessages() {
+        KeepChatsReadLocally.ReadHereStore first = new KeepChatsReadLocally.ReadHereStore(prefs);
+        first.record("123", "thread-a", "3100000000000000200", 1000L);
+
+        // Simulate app restart / inbox refresh with a fresh store reading the same SharedPreferences.
+        KeepChatsReadLocally.ReadHereStore reloaded = new KeepChatsReadLocally.ReadHereStore(prefs);
+        assertTrue(reloaded.isReadUpTo("123", "thread-a", "3100000000000000200"));
+        assertTrue(reloaded.isReadUpTo("123", "thread-a", "3100000000000000100"));
+        assertFalse(reloaded.isReadUpTo("123", "thread-a", "3100000000000000201"));
+        // Isolated by account and thread ID.
+        assertFalse(reloaded.isReadUpTo("1234", "thread-a", "3100000000000000200"));
+        assertFalse(reloaded.isReadUpTo("123", "thread-b", "3100000000000000200"));
+    }
+
+    @Test
+    public void staleOlderMessageDoesNotRegressWatermark() {
+        KeepChatsReadLocally.ReadHereStore store = new KeepChatsReadLocally.ReadHereStore(prefs);
+        store.record("123", "thread-a", "900", 1000L);
+        store.record("123", "thread-a", "850", 2000L);
+
+        assertTrue(store.isReadUpTo("123", "thread-a", "900"));
+        assertTrue(store.isReadUpTo("123", "thread-a", "850"));
+        assertFalse(store.isReadUpTo("123", "thread-a", "901"));
+        // Numeric length check: 1000 > 900.
+        assertFalse(store.isReadUpTo("123", "thread-a", "1000"));
+    }
+
+    @Test
+    public void clientTokenIdsRequireExactMatch() {
+        String tokenA = "a1234567890123456789012345678901234567"; // length 38
+        String tokenB = "b1234567890123456789012345678901234567"; // length 38
+        assertEquals(38, tokenA.length());
+        assertTrue(KeepChatsReadLocally.isReadOrEarlier(tokenA, tokenA));
+        assertFalse(KeepChatsReadLocally.isReadOrEarlier(tokenB, tokenA));
+        assertFalse(KeepChatsReadLocally.isReadOrEarlier(tokenA, "100"));
+    }
+
+    @Test
+    public void evictsOldestWhenOverMaxChats() {
+        KeepChatsReadLocally.ReadHereStore store = new KeepChatsReadLocally.ReadHereStore(prefs);
+        for (int i = 0; i <= KeepChatsReadLocally.MAX_CHATS; i++) {
+            store.record("123", "thread-" + i, "100", i + 1L);
+        }
+        assertEquals(KeepChatsReadLocally.MAX_CHATS, store.size());
+        assertFalse(store.isReadUpTo("123", "thread-0", "100"));
+        assertTrue(store.isReadUpTo("123", "thread-1", "100"));
+        assertTrue(store.isReadUpTo("123", "thread-" + KeepChatsReadLocally.MAX_CHATS, "100"));
+    }
+}
