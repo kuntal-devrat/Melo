@@ -142,4 +142,85 @@ public class PikoInstantsDbTest {
         assertEquals("carol", saved.get(0).username);
         assertEquals("55", saved.get(0).userId);
     }
+
+    @Test
+    public void deduplicatePrefersLongestLivedValidLinkAndPreservesMetadata() {
+        long nowSec = System.currentTimeMillis() / 1000;
+        String longer = Long.toHexString(nowSec + 86_400 * 7);
+        String shorter = Long.toHexString(nowSec + 3_600);
+        String olderUrl = "https://scontent-a.cdninstagram.com/v/t51/777_n.jpg?oe=" + longer;
+        String newerUrl = "https://scontent-b.cdninstagram.com/v/t51/777_n.jpg?oe=" + shorter;
+
+        android.content.ContentValues older = new android.content.ContentValues();
+        older.put("media_id", "older-longer");
+        older.put("image_url", olderUrl);
+        older.put("is_video", 0);
+        older.put("ts", 1000L);
+        older.put("expires_at", (nowSec + 86_400 * 7) * 1000L);
+        db.getWritableDatabase().insert("saved_instants", null, older);
+
+        android.content.ContentValues newer = new android.content.ContentValues();
+        newer.put("media_id", "newer-shorter");
+        newer.put("username", "dana");
+        newer.put("userid", "88");
+        newer.put("image_url", newerUrl);
+        newer.put("is_video", 0);
+        newer.put("ts", 2000L);
+        newer.put("expires_at", (nowSec + 3_600) * 1000L);
+        newer.put("taken_at_ms", 4242L);
+        newer.put("shortcode", "SHORT");
+        db.getWritableDatabase().insert("saved_instants", null, newer);
+
+        assertEquals(1, db.deduplicate());
+        List<PikoInstantsDb.SavedInstant> saved = db.getAll();
+        assertEquals(1, saved.size());
+        assertEquals("older-longer", saved.get(0).mediaId);
+        assertEquals(olderUrl, saved.get(0).imageUrl);
+        assertEquals("dana", saved.get(0).username);
+        assertEquals("88", saved.get(0).userId);
+        assertEquals("4242", saved.get(0).takenAtMillis);
+        assertEquals("SHORT", saved.get(0).shortcode);
+    }
+
+    @Test
+    public void emptyPlaybackCaptureDoesNotWipeExpiredRow() {
+        String expiredUrl = "https://scontent-a.cdninstagram.com/v/t51/888_n.jpg?oe=1";
+        db.insertOrIgnore("exp-1", "eve", "11", expiredUrl, null, false, null, null);
+        db.insertOrIgnore("exp-1", "eve", "11", null, null, false, null, null);
+        db.insertOrIgnore("exp-1", "eve", "11", "", "", false, null, null);
+
+        List<PikoInstantsDb.SavedInstant> saved = db.getAll();
+        assertEquals(1, saved.size());
+        assertEquals(expiredUrl, saved.get(0).imageUrl);
+    }
+
+    @Test
+    public void refreshingVideoUpdatesDedupKeyToPlaybackAsset() {
+        long nowSec = System.currentTimeMillis() / 1000;
+        String future = Long.toHexString(nowSec + 86_400);
+        String thumbExpired = "https://scontent-a.cdninstagram.com/v/t51/thumb1_n.jpg?oe=1";
+        String thumbFresh = "https://scontent-a.cdninstagram.com/v/t51/thumb2_n.jpg?oe=" + future;
+        String videoFresh = "https://scontent-b.cdninstagram.com/v/t50/clip1.mp4?oe=" + future;
+
+        db.insertOrIgnore("vid-1", "frank", "22", thumbExpired, null, true, null, null);
+        db.insertOrIgnore("vid-1", "frank", "22", thumbFresh, videoFresh, true, 9000L, "CLIP1");
+        db.insertOrIgnore("vid-2", "frank", "22", thumbFresh, videoFresh, true, 9000L, "CLIP1");
+
+        List<PikoInstantsDb.SavedInstant> saved = db.getAll();
+        assertEquals(1, saved.size());
+        assertEquals("vid-1", saved.get(0).mediaId);
+        assertEquals(videoFresh, saved.get(0).videoUrl);
+    }
+
+    @Test
+    public void onDowngradeFromFivePreservesRows() {
+        String future = Long.toHexString(System.currentTimeMillis() / 1000 + 86_400);
+        db.insertOrIgnore("keep-me", "grace", "33",
+                "https://scontent-a.cdninstagram.com/v/t51/keep_n.jpg?oe=" + future,
+                null, false, null, null);
+
+        db.onDowngrade(db.getWritableDatabase(), 5, 4);
+        assertEquals(1, db.getAll().size());
+        assertTrue(db.has("keep-me"));
+    }
 }

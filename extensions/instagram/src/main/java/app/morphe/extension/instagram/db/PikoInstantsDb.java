@@ -25,7 +25,8 @@ import app.morphe.extension.shared.Logger;
 public class PikoInstantsDb extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "piko_instants_vault.db";
-    private static final int DB_VERSION = 5;
+    // Keep schema version 4 so adding nullable dedup_key remains rollback-compatible with v4 builds.
+    private static final int DB_VERSION = 4;
     private static final String TABLE = "saved_instants";
 
     private static final String COL_ID = "media_id";
@@ -95,13 +96,48 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
             db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_TAKEN_AT + " INTEGER");
             db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_SHORTCODE + " TEXT");
         }
-        if (oldVersion < 5) {
-            try {
-                db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_DEDUP_KEY + " TEXT");
-            } catch (Throwable t) {
-                Logger.printException(() -> "PikoInstantsDb.onUpgrade v5 failed", t);
+        ensureDedupKeyColumn(db, true);
+        backfillAndDeduplicate(db);
+    }
+
+    @Override
+    public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        // Test builds briefly wrote version 5 with the same nullable dedup_key column; keep all rows.
+        ensureDedupKeyColumn(db, false);
+    }
+
+    @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (!db.isReadOnly()) {
+            ensureDedupKeyColumn(db, false);
+        }
+    }
+
+    private static boolean hasColumn(SQLiteDatabase db, String column) {
+        try (Cursor c = db.rawQuery("PRAGMA table_info(" + TABLE + ")", null)) {
+            int nameIndex = c.getColumnIndex("name");
+            while (c.moveToNext()) {
+                if (nameIndex >= 0 && column.equals(c.getString(nameIndex))) return true;
             }
-            backfillAndDeduplicate(db);
+        } catch (Throwable t) {
+            Logger.printException(() -> "PikoInstantsDb.hasColumn failed for " + column, t);
+        }
+        return false;
+    }
+
+    private static void ensureDedupKeyColumn(SQLiteDatabase db, boolean throwOnFailure) {
+        if (hasColumn(db, COL_DEDUP_KEY)) return;
+        try {
+            db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + COL_DEDUP_KEY + " TEXT");
+        } catch (Throwable t) {
+            Logger.printException(() -> "PikoInstantsDb.ensureDedupKeyColumn ALTER failed", t);
+            if (throwOnFailure && !hasColumn(db, COL_DEDUP_KEY)) {
+                throw t;
+            }
+        }
+        if (throwOnFailure && !hasColumn(db, COL_DEDUP_KEY)) {
+            throw new IllegalStateException("Failed to add column " + COL_DEDUP_KEY);
         }
     }
 
@@ -125,29 +161,45 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
         return expiresAt > 0 && expiresAt <= now;
     }
 
+    private static String playbackUrlOf(String imageUrl, String videoUrl, boolean isVideo) {
+        return isVideo && !isEmpty(videoUrl) ? videoUrl : imageUrl;
+    }
+
+    private static boolean shouldReplaceLink(boolean existingHasPlayback, long existingExpiresAt,
+                                             boolean newHasPlayback, long newExpiresAt, long now) {
+        if (!newHasPlayback || isExpiredAt(newExpiresAt, now)) return false;
+        if (!existingHasPlayback || isExpiredAt(existingExpiresAt, now)) return true;
+        return existingExpiresAt > 0 && newExpiresAt > existingExpiresAt;
+    }
+
     /** Records an instant, ignoring duplicates by media id or canonical CDN asset. Best-effort. */
     public void insertOrIgnore(String mediaId, String username, String userId, String imageUrl,
                                String videoUrl, boolean isVideo, Long takenAtMillis, String shortcode) {
         if (mediaId == null || mediaId.isEmpty()) return;
         try {
             SQLiteDatabase db = getWritableDatabase();
-            String playbackUrl = isVideo && videoUrl != null && !videoUrl.isEmpty()
-                    ? videoUrl : imageUrl;
+            ensureDedupKeyColumn(db, false);
+            String playbackUrl = playbackUrlOf(imageUrl, videoUrl, isVideo);
+            boolean hasPlayback = !isEmpty(playbackUrl);
             long expiresAt = MediaUrls.expiresAt(playbackUrl);
             long now = System.currentTimeMillis();
             String key = dedupKey(imageUrl, videoUrl, isVideo);
 
-            // Same media_id: only backfill missing sender metadata.
+            // Same media_id: backfill sender metadata or refresh playback if better.
             try (Cursor c = db.query(
                     TABLE,
-                    new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_EXPIRES_AT, COL_DEDUP_KEY},
+                    new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_IMAGE_URL, COL_VIDEO_URL,
+                            COL_IS_VIDEO, COL_EXPIRES_AT, COL_DEDUP_KEY},
                     COL_ID + "=?",
                     new String[]{mediaId},
                     null, null, null, "1")) {
                 if (c.moveToFirst()) {
+                    boolean existingHasPlayback = !isEmpty(playbackUrlOf(
+                            c.getString(3), c.getString(4), c.getInt(5) == 1));
                     mergeIntoExisting(db, c.getString(0), c.getString(1), c.getString(2),
-                            c.getLong(3), c.getString(4), username, userId, imageUrl, videoUrl,
-                            isVideo, expiresAt, now, takenAtMillis, shortcode, key);
+                            existingHasPlayback, c.getLong(6), c.getString(7), username, userId,
+                            imageUrl, videoUrl, isVideo, hasPlayback, expiresAt, now,
+                            takenAtMillis, shortcode, key);
                     return;
                 }
             }
@@ -156,14 +208,18 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
             if (key != null) {
                 try (Cursor c = db.query(
                         TABLE,
-                        new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_EXPIRES_AT, COL_DEDUP_KEY},
+                        new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_IMAGE_URL, COL_VIDEO_URL,
+                                COL_IS_VIDEO, COL_EXPIRES_AT, COL_DEDUP_KEY},
                         COL_DEDUP_KEY + "=?",
                         new String[]{key},
-                        null, null, COL_TS + " DESC", "1")) {
+                        null, null, COL_EXPIRES_AT + " DESC, " + COL_TS + " DESC", "1")) {
                     if (c.moveToFirst()) {
+                        boolean existingHasPlayback = !isEmpty(playbackUrlOf(
+                                c.getString(3), c.getString(4), c.getInt(5) == 1));
                         mergeIntoExisting(db, c.getString(0), c.getString(1), c.getString(2),
-                                c.getLong(3), c.getString(4), username, userId, imageUrl, videoUrl,
-                                isVideo, expiresAt, now, takenAtMillis, shortcode, key);
+                                existingHasPlayback, c.getLong(6), c.getString(7), username, userId,
+                                imageUrl, videoUrl, isVideo, hasPlayback, expiresAt, now,
+                                takenAtMillis, shortcode, key);
                         return;
                     }
                 }
@@ -189,23 +245,25 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
 
     private static void mergeIntoExisting(SQLiteDatabase db, String existingId,
                                           String existingUsername, String existingUserId,
-                                          long existingExpiresAt, String existingKey,
-                                          String username, String userId, String imageUrl,
-                                          String videoUrl, boolean isVideo, long newExpiresAt,
-                                          long now, Long takenAtMillis, String shortcode,
-                                          String key) {
+                                          boolean existingHasPlayback, long existingExpiresAt,
+                                          String existingKey, String username, String userId,
+                                          String imageUrl, String videoUrl, boolean isVideo,
+                                          boolean newHasPlayback, long newExpiresAt, long now,
+                                          Long takenAtMillis, String shortcode, String key) {
         ContentValues updates = new ContentValues();
         if (isEmpty(existingUsername) && !isEmpty(username)) updates.put(COL_USERNAME, username);
         if (isEmpty(existingUserId) && !isEmpty(userId)) updates.put(COL_USERID, userId);
-        if (isEmpty(existingKey) && !isEmpty(key)) updates.put(COL_DEDUP_KEY, key);
-        if (isExpiredAt(existingExpiresAt, now) && !isExpiredAt(newExpiresAt, now)) {
+        if (shouldReplaceLink(existingHasPlayback, existingExpiresAt, newHasPlayback, newExpiresAt, now)) {
             updates.put(COL_IMAGE_URL, imageUrl);
             updates.put(COL_VIDEO_URL, videoUrl);
             updates.put(COL_IS_VIDEO, isVideo ? 1 : 0);
             updates.put(COL_EXPIRES_AT, newExpiresAt);
             updates.put(COL_TS, now);
+            if (!isEmpty(key)) updates.put(COL_DEDUP_KEY, key);
             if (takenAtMillis != null) updates.put(COL_TAKEN_AT, takenAtMillis);
             if (!isEmpty(shortcode)) updates.put(COL_SHORTCODE, shortcode);
+        } else if (isEmpty(existingKey) && !isEmpty(key)) {
+            updates.put(COL_DEDUP_KEY, key);
         }
         if (updates.size() > 0) {
             db.update(TABLE, updates, COL_ID + "=?", new String[]{existingId});
@@ -215,7 +273,9 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
     /** Backfills dedup keys and removes duplicate rows sharing the same CDN asset. */
     public int deduplicate() {
         try {
-            return backfillAndDeduplicate(getWritableDatabase());
+            SQLiteDatabase db = getWritableDatabase();
+            ensureDedupKeyColumn(db, false);
+            return backfillAndDeduplicate(db);
         } catch (Throwable t) {
             Logger.printException(() -> "PikoInstantsDb.deduplicate failed", t);
             return 0;
@@ -229,7 +289,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
         try (Cursor c = db.query(
                 TABLE,
                 new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_IMAGE_URL, COL_VIDEO_URL,
-                        COL_IS_VIDEO, COL_EXPIRES_AT, COL_DEDUP_KEY},
+                        COL_IS_VIDEO, COL_EXPIRES_AT, COL_DEDUP_KEY, COL_TAKEN_AT, COL_SHORTCODE},
                 null, null, null, null, COL_TS + " DESC")) {
             while (c.moveToNext()) {
                 String id = c.getString(0);
@@ -240,33 +300,46 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
                 boolean isVideo = c.getInt(5) == 1;
                 long expiresAt = c.getLong(6);
                 String storedKey = c.getString(7);
-                String key = !isEmpty(storedKey) ? storedKey : dedupKey(imageUrl, videoUrl, isVideo);
-                if (key == null) continue;
+                Long takenAt = c.isNull(8) ? null : c.getLong(8);
+                String shortcode = c.getString(9);
+                boolean hasPlayback = !isEmpty(playbackUrlOf(imageUrl, videoUrl, isVideo));
+                String computedKey = dedupKey(imageUrl, videoUrl, isVideo);
+                String key = computedKey != null ? computedKey : storedKey;
+                if (isEmpty(key)) continue;
 
                 Keeper existing = keepers.get(key);
                 if (existing == null) {
-                    if (isEmpty(storedKey)) {
+                    if (!key.equals(storedKey)) {
                         ContentValues cv = new ContentValues();
                         cv.put(COL_DEDUP_KEY, key);
                         db.update(TABLE, cv, COL_ID + "=?", new String[]{id});
                     }
-                    keepers.put(key, new Keeper(id, username, userId, expiresAt));
+                    keepers.put(key, new Keeper(id, username, userId, hasPlayback, expiresAt, takenAt, shortcode));
                     continue;
                 }
 
-                boolean existingExpired = isExpiredAt(existing.expiresAt, now);
-                boolean currentExpired = isExpiredAt(expiresAt, now);
-                if (existingExpired && !currentExpired) {
+                if (shouldReplaceLink(existing.hasPlayback, existing.expiresAt, hasPlayback, expiresAt, now)) {
                     ContentValues cv = new ContentValues();
-                    if (isEmpty(username) && !isEmpty(existing.username)) cv.put(COL_USERNAME, existing.username);
-                    if (isEmpty(userId) && !isEmpty(existing.userId)) cv.put(COL_USERID, existing.userId);
-                    if (isEmpty(storedKey)) cv.put(COL_DEDUP_KEY, key);
+                    if (isEmpty(username) && !isEmpty(existing.username)) {
+                        cv.put(COL_USERNAME, existing.username);
+                        username = existing.username;
+                    }
+                    if (isEmpty(userId) && !isEmpty(existing.userId)) {
+                        cv.put(COL_USERID, existing.userId);
+                        userId = existing.userId;
+                    }
+                    if (takenAt == null && existing.takenAt != null) {
+                        cv.put(COL_TAKEN_AT, existing.takenAt);
+                        takenAt = existing.takenAt;
+                    }
+                    if (isEmpty(shortcode) && !isEmpty(existing.shortcode)) {
+                        cv.put(COL_SHORTCODE, existing.shortcode);
+                        shortcode = existing.shortcode;
+                    }
+                    if (!key.equals(storedKey)) cv.put(COL_DEDUP_KEY, key);
                     if (cv.size() > 0) db.update(TABLE, cv, COL_ID + "=?", new String[]{id});
                     db.delete(TABLE, COL_ID + "=?", new String[]{existing.id});
-                    keepers.put(key, new Keeper(id,
-                            !isEmpty(username) ? username : existing.username,
-                            !isEmpty(userId) ? userId : existing.userId,
-                            expiresAt));
+                    keepers.put(key, new Keeper(id, username, userId, hasPlayback, expiresAt, takenAt, shortcode));
                 } else {
                     ContentValues cv = new ContentValues();
                     if (isEmpty(existing.username) && !isEmpty(username)) {
@@ -276,6 +349,14 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
                     if (isEmpty(existing.userId) && !isEmpty(userId)) {
                         cv.put(COL_USERID, userId);
                         existing.userId = userId;
+                    }
+                    if (existing.takenAt == null && takenAt != null) {
+                        cv.put(COL_TAKEN_AT, takenAt);
+                        existing.takenAt = takenAt;
+                    }
+                    if (isEmpty(existing.shortcode) && !isEmpty(shortcode)) {
+                        cv.put(COL_SHORTCODE, shortcode);
+                        existing.shortcode = shortcode;
                     }
                     if (cv.size() > 0) db.update(TABLE, cv, COL_ID + "=?", new String[]{existing.id});
                     db.delete(TABLE, COL_ID + "=?", new String[]{id});
@@ -292,13 +373,20 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
         final String id;
         String username;
         String userId;
+        final boolean hasPlayback;
         final long expiresAt;
+        Long takenAt;
+        String shortcode;
 
-        Keeper(String id, String username, String userId, long expiresAt) {
+        Keeper(String id, String username, String userId, boolean hasPlayback, long expiresAt,
+               Long takenAt, String shortcode) {
             this.id = id;
             this.username = username;
             this.userId = userId;
+            this.hasPlayback = hasPlayback;
             this.expiresAt = expiresAt;
+            this.takenAt = takenAt;
+            this.shortcode = shortcode;
         }
     }
 

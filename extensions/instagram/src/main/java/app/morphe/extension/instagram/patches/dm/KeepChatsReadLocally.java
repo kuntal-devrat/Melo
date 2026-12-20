@@ -58,8 +58,18 @@ public final class KeepChatsReadLocally {
 
             // "queued" triggers DirectThreadStoreImpl.EmM (updates UI listeners / clears unread badge).
             applyLifecycle.invoke(null, seenMutation, store, "queued");
-            // "uploaded" triggers DirectThreadStoreImpl.AVM (commits the local seen marker).
-            applyLifecycle.invoke(null, seenMutation, store, "uploaded");
+            try {
+                // "uploaded" triggers DirectThreadStoreImpl.AVM (commits the local seen marker).
+                applyLifecycle.invoke(null, seenMutation, store, "uploaded");
+            } catch (Throwable uploadedError) {
+                // Roll back the optimistic queued marker so UI doesn't stay read without a committed marker.
+                try {
+                    applyLifecycle.invoke(null, seenMutation, store, "upload_failed_permanent");
+                } catch (Throwable rollbackError) {
+                    Logger.printException(() -> "Could not roll back optimistic local read state", rollbackError);
+                }
+                Logger.printException(() -> "Could not commit local read state", uploadedError);
+            }
         } catch (Throwable t) {
             Logger.printException(() -> "Could not mark chat as read locally", t);
         }

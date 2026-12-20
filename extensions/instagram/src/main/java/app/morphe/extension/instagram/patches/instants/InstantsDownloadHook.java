@@ -23,10 +23,6 @@ import app.morphe.extension.shared.Utils;
 @SuppressWarnings("unused")
 public class InstantsDownloadHook {
 
-    /** The item constructor runs again whenever the app rebuilds an item. */
-    private static volatile String sLastCapturedKey;
-    private static volatile boolean sLastCapturedHasSender;
-
     /** Called from the per-instant item's constructor with that instant's Media. */
     public static void noteInstantMedia(Object media) {
         noteInstantMedia(media, null);
@@ -59,7 +55,6 @@ public class InstantsDownloadHook {
             }
             if (id == null || id.isEmpty()) return;
 
-            String captureKey = dedupKey != null ? dedupKey : id;
             String username = safeStr(() -> md.getUserData().getUsername());
             String userId = safeStr(() -> md.getUserData().getUserId());
             if (sender != null && (isEmpty(username) || isEmpty(userId))) {
@@ -68,11 +63,6 @@ public class InstantsDownloadHook {
                 if (isEmpty(userId)) userId = safeStr(senderData::getUserId);
             }
 
-            boolean hasSender = !isEmpty(username) && !isEmpty(userId);
-            if (captureKey.equals(sLastCapturedKey) && (sLastCapturedHasSender || !hasSender)) return;
-            sLastCapturedKey = captureKey;
-            sLastCapturedHasSender = hasSender;
-
             Context ctx = Utils.getContext();
             if (ctx == null) return;
             PikoInstantsDb db = PikoInstantsDb.getInstance(ctx);
@@ -80,6 +70,8 @@ public class InstantsDownloadHook {
             Long takenAtMillis = safeTakenAtMillis(md);
             String shortcode = safeStr(md::getShortcode);
 
+            // Always delegate dedup, refresh, and sender backfill to the DB so renewed URLs,
+            // post-purge recaptures, and partial sender updates are never suppressed by a cache.
             db.insertOrIgnore(id, username, userId, imageUrl, videoUrl, isVideo, takenAtMillis, shortcode);
         } catch (Throwable t) {
             Logger.printException(() -> "instants capture: captureMedia failed", t);
