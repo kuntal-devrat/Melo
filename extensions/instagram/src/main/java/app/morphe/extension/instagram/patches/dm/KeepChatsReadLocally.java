@@ -59,7 +59,7 @@ public final class KeepChatsReadLocally {
         return "methodName";
     }
 
-    // Replaced with direct bytecode reads by ViewDmAnonymouslyPatch to avoid reflection on inbox scroll.
+    // Replaced with direct bytecode reads/writes by ViewDmAnonymouslyPatch to avoid reflection.
     private static String getThreadId(Object summary) {
         return null;
     }
@@ -67,6 +67,81 @@ public final class KeepChatsReadLocally {
     private static String getNewestMessageId(Object summary) {
         return null;
     }
+
+    private static Object getCursorOf(Object reader) {
+        return null;
+    }
+
+    private static Object getCursorSession(Object reader) {
+        return null;
+    }
+
+    private static List<?> getCursorItems(Object reader, Object key) {
+        return null;
+    }
+
+    private static String getCursorItemId(Object cursor) {
+        return null;
+    }
+
+    private static void moveCursorTo(Object cursor, String itemId) {
+    }
+
+    private static String getDirectMessageItemId(Object message) {
+        return null;
+    }
+
+    private static String getDirectThreadKeyId(Object key) {
+        return null;
+    }
+
+    interface CursorBridge {
+        String accountId(Object reader);
+        String threadId(Object key);
+        Object cursorOf(Object reader);
+        List<?> cursorItems(Object reader, Object key);
+        String cursorItemId(Object cursor);
+        String messageItemId(Object message);
+        void moveCursorTo(Object cursor, String itemId);
+    }
+
+    private static final CursorBridge INSTAGRAM_CURSOR = new CursorBridge() {
+        @Override
+        public String accountId(Object reader) {
+            Object session = getCursorSession(reader);
+            return session instanceof UserSession ? safeUserId((UserSession) session) : null;
+        }
+
+        @Override
+        public String threadId(Object key) {
+            return getDirectThreadKeyId(key);
+        }
+
+        @Override
+        public Object cursorOf(Object reader) {
+            return getCursorOf(reader);
+        }
+
+        @Override
+        public List<?> cursorItems(Object reader, Object key) {
+            return getCursorItems(reader, key);
+        }
+
+        @Override
+        public String cursorItemId(Object cursor) {
+            return getCursorItemId(cursor);
+        }
+
+        @Override
+        public String messageItemId(Object message) {
+            return getDirectMessageItemId(message);
+        }
+
+        @Override
+        public void moveCursorTo(Object cursor, String itemId) {
+            KeepChatsReadLocally.moveCursorTo(cursor, itemId);
+        }
+    };
 
     private static ReadHereStore store() {
         ReadHereStore current = sStore;
@@ -181,6 +256,53 @@ public final class KeepChatsReadLocally {
         }
     }
 
+    /**
+     * Called inside Instagram's in-thread read-cursor lookup right after the server cursor is
+     * fetched. Advances the cursor in memory only when this device already read past it, removing
+     * the stale "New Messages" divider and jump-to-top without sending any seen receipt.
+     */
+    public static void localCursor(Object reader, Object source, Object key) {
+        try {
+            if (reader == null || key == null || !isActive()) return;
+            localCursor(reader, key, store(), INSTAGRAM_CURSOR);
+        } catch (Throwable t) {
+            Logger.printException(() -> "KeepChatsReadLocally.localCursor failed", t);
+        }
+    }
+
+    static void localCursor(Object reader, Object key, ReadHereStore activeStore, CursorBridge bridge) {
+        if (reader == null || key == null || activeStore == null || activeStore.isEmpty()) return;
+        String accountId = bridge.accountId(reader);
+        String threadId = bridge.threadId(key);
+        if (accountId == null || accountId.isEmpty() || threadId == null || threadId.isEmpty()) return;
+        String savedId = activeStore.messageOf(accountId, threadId);
+        if (savedId == null || savedId.isEmpty()) return;
+        Object cursor = bridge.cursorOf(reader);
+        List<?> items = bridge.cursorItems(reader, key);
+        if (cursor == null || items == null || items.isEmpty()) return;
+        String serverAt = bridge.cursorItemId(cursor);
+        int seenIndex = -1;
+        int viewedIndex = -1;
+        String targetId = null;
+        for (int i = 0; i < items.size(); i++) {
+            Object item = items.get(i);
+            if (item == null) continue;
+            String id = bridge.messageItemId(item);
+            if (id == null || id.isEmpty()) continue;
+            if (id.equals(serverAt)) {
+                seenIndex = i;
+            }
+            if (isReadOrEarlier(savedId, id)) {
+                viewedIndex = i;
+                targetId = id;
+            }
+        }
+        // Items run oldest first. Only move the cursor strictly forward, never backward.
+        if (targetId == null || viewedIndex < 0 || viewedIndex <= seenIndex) return;
+        if (serverAt != null && !serverAt.isEmpty() && isReadOrEarlier(serverAt, targetId)) return;
+        bridge.moveCursorTo(cursor, targetId);
+    }
+
     static boolean isReadOrEarlier(String savedId, String itemId) {
         if (savedId == null || itemId == null || savedId.isEmpty() || itemId.isEmpty()) return false;
         if (savedId.equals(itemId)) return true;
@@ -281,6 +403,13 @@ public final class KeepChatsReadLocally {
             load();
             Entry entry = chats.get(key(accountId, threadId));
             return entry != null && isReadOrEarlier(entry.messageId, messageId);
+        }
+
+        synchronized String messageOf(String accountId, String threadId) {
+            if (accountId == null || threadId == null) return null;
+            load();
+            Entry entry = chats.get(key(accountId, threadId));
+            return entry != null ? entry.messageId : null;
         }
 
         synchronized boolean isEmpty() {

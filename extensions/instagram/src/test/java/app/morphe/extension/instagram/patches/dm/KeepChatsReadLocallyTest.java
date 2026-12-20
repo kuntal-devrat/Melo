@@ -21,6 +21,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.util.Arrays;
+import java.util.List;
+
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 30, manifest = Config.NONE)
 public class KeepChatsReadLocallyTest {
@@ -111,5 +114,51 @@ public class KeepChatsReadLocallyTest {
         store.record("123", "thread-a", "500", 5000L);
         store.restore(staleAttempt);
         assertTrue(store.isReadUpTo("123", "thread-a", "500"));
+    }
+
+    @Test
+    public void localCursorAdvancesForwardOnly() {
+        KeepChatsReadLocally.ReadHereStore store = new KeepChatsReadLocally.ReadHereStore(prefs);
+        store.record("123", "thread-a", "200", 1000L);
+
+        final String[] moved = {null};
+        final String[] serverAt = {"100"};
+        final List<String> items = Arrays.asList("100", "150", "200", "250");
+        KeepChatsReadLocally.CursorBridge bridge = new KeepChatsReadLocally.CursorBridge() {
+            @Override public String accountId(Object reader) { return "123"; }
+            @Override public String threadId(Object key) { return "thread-a"; }
+            @Override public Object cursorOf(Object reader) { return new Object(); }
+            @Override public List<?> cursorItems(Object reader, Object key) { return items; }
+            @Override public String cursorItemId(Object cursor) { return serverAt[0]; }
+            @Override public String messageItemId(Object message) { return (String) message; }
+            @Override public void moveCursorTo(Object cursor, String itemId) { moved[0] = itemId; }
+        };
+
+        // Server cursor (100) < viewed (200) < newest (250): moves cursor to 200, not 250.
+        KeepChatsReadLocally.localCursor(new Object(), new Object(), store, bridge);
+        assertEquals("200", moved[0]);
+
+        // Server cursor already at or past viewed: never moves backward.
+        moved[0] = null;
+        serverAt[0] = "200";
+        KeepChatsReadLocally.localCursor(new Object(), new Object(), store, bridge);
+        assertNull(moved[0]);
+
+        moved[0] = null;
+        serverAt[0] = "250";
+        KeepChatsReadLocally.localCursor(new Object(), new Object(), store, bridge);
+        assertNull(moved[0]);
+
+        // Server cursor newer than loaded window (300 > 200): still never moves backward.
+        moved[0] = null;
+        serverAt[0] = "300";
+        KeepChatsReadLocally.localCursor(new Object(), new Object(), store, bridge);
+        assertNull(moved[0]);
+
+        // Server cursor older than loaded window (50 < 200): advances to 200.
+        moved[0] = null;
+        serverAt[0] = "50";
+        KeepChatsReadLocally.localCursor(new Object(), new Object(), store, bridge);
+        assertEquals("200", moved[0]);
     }
 }

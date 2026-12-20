@@ -7,7 +7,9 @@
 
 package app.crimera.patches.instagram.misc.ghostMode
 
+import app.crimera.patches.instagram.entity.directItem.DirectItemJsonParserFingerprint
 import app.crimera.patches.instagram.entity.directItem.DirectThreadKeyToStringFingerprint
+import app.crimera.patches.instagram.entity.directItem.jsonKeyFieldFingerprint
 import app.crimera.patches.instagram.misc.download.reserveFreeRegisters
 import app.crimera.patches.instagram.misc.settings.settingsPatch
 import app.crimera.patches.instagram.utils.Constants.COMPATIBILITY_INSTAGRAM
@@ -18,15 +20,18 @@ import app.crimera.patches.instagram.utils.enableSettings
 import app.crimera.utils.changeFirstString
 import app.crimera.utils.classNameToExtension
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.util.getReference
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.smali.ExternalLabel
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -35,6 +40,7 @@ import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -45,6 +51,8 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 private const val KEEP_READ_EXTENSION = "$PATCHES_DESCRIPTOR/dm/KeepChatsReadLocally;"
 private const val DIRECT_THREAD_KEY = "Lcom/instagram/model/direct/DirectThreadKey;"
 private const val STRING_TYPE = "Ljava/lang/String;"
+private const val LIST_TYPE = "Ljava/util/List;"
+private const val LONG_TYPE = "Ljava/lang/Long;"
 private const val MAX_ITEM_CHAIN_DEPTH = 6
 
 private val IGET_OPCODES = setOf(
@@ -86,6 +94,306 @@ internal object GetNewestMessageIdBridgeFingerprint : Fingerprint(
     definingClass = KEEP_READ_EXTENSION,
     name = "getNewestMessageId",
 )
+
+internal object GetCursorOfBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "getCursorOf",
+)
+
+internal object GetCursorSessionBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "getCursorSession",
+)
+
+internal object GetCursorItemsBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "getCursorItems",
+)
+
+internal object GetCursorItemIdBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "getCursorItemId",
+)
+
+internal object MoveCursorToBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "moveCursorTo",
+)
+
+internal object GetDirectMessageItemIdBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "getDirectMessageItemId",
+)
+
+internal object GetDirectThreadKeyIdBridgeFingerprint : Fingerprint(
+    definingClass = KEEP_READ_EXTENSION,
+    name = "getDirectThreadKeyId",
+)
+
+private fun looksLikeCursorRead(method: Method): Boolean {
+    if (AccessFlags.STATIC.isSet(method.accessFlags)) return false
+    val code = method.implementation?.instructions?.toList() ?: return false
+    if (code.none {
+            it.opcode == Opcode.IGET_OBJECT &&
+                it.getReference<FieldReference>()?.let { f -> f.definingClass == USER_SESSION_CLASS && f.name == "userId" } == true
+        }
+    ) {
+        return false
+    }
+    if (code.none {
+            it.opcode == Opcode.INVOKE_INTERFACE &&
+                it.getReference<MethodReference>()?.parameterTypes?.map(CharSequence::toString) == listOf(STRING_TYPE)
+        }
+    ) {
+        return false
+    }
+    val hasLookup = code.any {
+        val ref = it.getReference<MethodReference>() ?: return@any false
+        (it.opcode == Opcode.INVOKE_STATIC && ref.returnType == "I" && ref.parameterTypes.size == 2) ||
+            (it.opcode == Opcode.INVOKE_INTERFACE && ref.returnType == "J" && ref.parameterTypes.size == 2 && ref.parameterTypes[1].toString() == DIRECT_THREAD_KEY)
+    }
+    return hasLookup && code.any { it.opcode == Opcode.IGET_OBJECT && it.getReference<FieldReference>()?.type == LONG_TYPE }
+}
+
+internal object CursorReadFingerprint : Fingerprint(
+    returnType = LIST_TYPE,
+    parameters = listOf("L", DIRECT_THREAD_KEY),
+    custom = { method, _ -> looksLikeCursorRead(method) },
+)
+
+private data class LocalCursorTargets(
+    val readMethod: Method,
+    val at: Int,
+    val owner: String,
+    val cursorField: FieldReference,
+    val sessionField: FieldReference,
+    val storeField: FieldReference,
+    val storeType: String,
+    val threadMethod: MethodReference,
+    val threadType: String,
+    val itemsField: FieldReference,
+    val cursorType: String,
+    val cursorIdField: FieldReference,
+    val itemType: String,
+    val itemIdField: FieldReference,
+    val threadIdField: FieldReference,
+)
+
+private fun Instruction.writesAnyReg(reg: Int): Boolean {
+    if (this is OneRegisterInstruction && opcode.setsRegister()) {
+        return registerA == reg || (opcode.setsWideRegister() && registerA + 1 == reg)
+    }
+    return false
+}
+
+private fun MutableMethod.addAtControlFlowLabel(insertIndex: Int, instruction: String) {
+    // Shift the original instruction past our call while keeping incoming branch labels on our call.
+    addInstruction(insertIndex + 1, getInstruction(insertIndex))
+    addInstructions(insertIndex + 1, instruction)
+    removeInstruction(insertIndex)
+}
+
+private fun BytecodePatchContext.isPublicType(type: String): Boolean =
+    classDefByOrNull(type)?.let { AccessFlags.PUBLIC.isSet(it.accessFlags) } == true
+
+private fun BytecodePatchContext.isPublicField(field: FieldReference): Boolean =
+    classDefByOrNull(field.definingClass)?.fields
+        ?.firstOrNull { it.name == field.name && it.type == field.type }
+        ?.let { AccessFlags.PUBLIC.isSet(it.accessFlags) } == true
+
+private fun BytecodePatchContext.isPublicMethod(ref: MethodReference): Boolean =
+    classDefByOrNull(ref.definingClass)?.methods
+        ?.firstOrNull {
+            it.name == ref.name && it.paramList() == ref.parameterTypes.map(CharSequence::toString) &&
+                it.returnType == ref.returnType
+        }
+        ?.let { AccessFlags.PUBLIC.isSet(it.accessFlags) } == true
+
+private fun BytecodePatchContext.resolveDirectMessageItemIdField(itemType: String): FieldReference? {
+    val parserMatch = DirectItemJsonParserFingerprint.matchOrNull() ?: return null
+    val parserClass = parserMatch.originalClassDef.type
+    val insns = parserMatch.method.implementation?.instructions?.toList() ?: return null
+    val matches = parserMatch.instructionMatches
+    val xmaIndex = matches.getOrNull(2)?.index ?: return null
+    val retIndex = matches.lastOrNull()?.index ?: return null
+    val baseParserClass = insns.subList(xmaIndex, retIndex)
+        .firstOrNull { ins ->
+            ins.opcode == Opcode.INVOKE_STATIC &&
+                ins.getReference<MethodReference>()?.let { m ->
+                    m.returnType == "V" && m.parameterTypes.map(CharSequence::toString).let { pts ->
+                        pts.size == 3 && pts[0].startsWith("L") && pts[1].startsWith("L") && pts[2] == STRING_TYPE
+                    }
+                } == true
+        }?.getReference<MethodReference>()?.definingClass ?: parserClass
+    val itemIdField = jsonKeyFieldFingerprint("item_id", baseParserClass).matchOrNull()
+        ?.instructionMatches?.lastOrNull()?.fieldReference ?: return null
+    if (itemIdField.type != STRING_TYPE) return null
+    val itemChain = generateSequence(classDefByOrNull(itemType)) { it.superclass?.let(::classDefByOrNull) }.toList()
+    if (itemChain.none { it.type == itemIdField.definingClass }) return null
+    return itemIdField
+}
+
+private fun BytecodePatchContext.findLocalCursorTargets(threadIdField: FieldReference): LocalCursorTargets? {
+    val read = CursorReadFingerprint.matchAllOrNull()?.singleOrNull()?.method ?: return null
+    val code = read.implementation?.instructions?.toList() ?: return null
+    val self = read.localCount()
+    fun readsSelf(at: Int) = (code[at] as? TwoRegisterInstruction)?.registerB == self
+
+    val fetch = code.indices.singleOrNull { at ->
+        code[at].opcode == Opcode.INVOKE_INTERFACE && code[at].getReference<MethodReference>()?.let {
+            it.parameterTypes.map(CharSequence::toString) == listOf(STRING_TYPE) &&
+                it.returnType.startsWith("L") && it.returnType != STRING_TYPE
+        } == true
+    } ?: return null
+    val cursorType = code[fetch].getReference<MethodReference>()?.returnType ?: return null
+    val storeAt = code.indices.drop(fetch + 1).take(2).singleOrNull { code[it].opcode == Opcode.IPUT_OBJECT }
+        ?.takeIf { code[it].getReference<FieldReference>()?.type == cursorType && readsSelf(it) } ?: return null
+    val cursorField = code[storeAt].getReference<FieldReference>() ?: return null
+    val sessionField = code.indices
+        .filter { code[it].opcode == Opcode.IGET_OBJECT && readsSelf(it) && code[it].getReference<FieldReference>()?.type == USER_SESSION_CLASS }
+        .mapNotNull { code[it].getReference<FieldReference>() }
+        .distinctBy { it.name }
+        .singleOrNull() ?: return null
+
+    // Find store interface ask (e.g., X.00DY.Bv8(cursor, DirectThreadKey)J) or direct walk inside reader.
+    val asks = code.indices.filter { at ->
+        code[at].opcode == Opcode.INVOKE_INTERFACE && code[at].getReference<MethodReference>()?.let {
+            it.returnType == "J" && it.parameterTypes.map(CharSequence::toString) == listOf(cursorType, DIRECT_THREAD_KEY)
+        } == true
+    }
+    val asked: Pair<String, Method>? = if (asks.isEmpty()) {
+        null
+    } else {
+        val askRef = code[asks.singleOrNull() ?: return null].getReference<MethodReference>() ?: return null
+        val kind = askRef.definingClass
+        val impls = mutableListOf<ClassDef>()
+        var extended = false
+        classDefForEach { cls ->
+            if (kind !in cls.interfaces) return@classDefForEach
+            if (AccessFlags.INTERFACE.isSet(cls.accessFlags)) extended = true else impls.add(cls)
+        }
+        if (extended) return null
+        val storeImpl = impls.singleOrNull() ?: return null
+        val walkMethod = storeImpl.methods.singleOrNull {
+            it.name == askRef.name &&
+                it.paramList() == askRef.parameterTypes.map(CharSequence::toString) &&
+                it.returnType == askRef.returnType &&
+                it.implementation != null
+        } ?: return null
+        kind to walkMethod
+    }
+
+    val walk = asked?.second?.implementation?.instructions?.toList() ?: code
+    val indexRef = walk.indices.filter { at ->
+        walk[at].opcode == Opcode.INVOKE_STATIC && walk[at].getReference<MethodReference>()?.let {
+            it.returnType == "I" && it.parameterTypes.map(CharSequence::toString).let { p -> p.size == 2 && p[0] == cursorType }
+        } == true
+    }.mapNotNull { walk[it].getReference<MethodReference>() }.distinctBy { it.name }.singleOrNull() ?: return null
+    val threadType = indexRef.parameterTypes[1].toString()
+
+    val threadAt = walk.indices.singleOrNull { at ->
+        walk[at].opcode == Opcode.INVOKE_VIRTUAL && walk[at].getReference<MethodReference>()?.let {
+            it.parameterTypes.map(CharSequence::toString) == listOf(DIRECT_THREAD_KEY) && it.returnType == threadType
+        } == true
+    } ?: return null
+    val threadMethod = walk[threadAt].getReference<MethodReference>() ?: return null
+    val storeField = if (asked == null) {
+        val castAt = (threadAt - 1 downTo maxOf(0, threadAt - 4)).firstOrNull {
+            code[it].opcode == Opcode.CHECK_CAST && code[it].getReference<TypeReference>()?.type == threadMethod.definingClass
+        } ?: return null
+        val fieldAt = castAt - 1
+        if (fieldAt < 0 || code[fieldAt].opcode != Opcode.IGET_OBJECT || !readsSelf(fieldAt) ||
+            (code[fieldAt] as OneRegisterInstruction).registerA != (code[castAt] as OneRegisterInstruction).registerA
+        ) {
+            return null
+        }
+        code[fieldAt].getReference<FieldReference>() ?: return null
+    } else {
+        val (kind, walker) = asked
+        val callReg = when (val insn = walk[threadAt]) {
+            is FiveRegisterInstruction -> insn.registerC
+            is RegisterRangeInstruction -> insn.startRegister
+            else -> return null
+        }
+        if (threadMethod.definingClass != walker.definingClass || callReg != walker.localCount()) {
+            return null
+        }
+        code.indices.filter { code[it].opcode == Opcode.IGET_OBJECT && readsSelf(it) && code[it].getReference<FieldReference>()?.type == kind }
+            .mapNotNull { code[it].getReference<FieldReference>() }
+            .distinctBy { it.name }
+            .singleOrNull() ?: return null
+    }
+
+    val itemsField = walk.indices
+        .filter {
+            walk[it].opcode == Opcode.IGET_OBJECT &&
+                walk[it].getReference<FieldReference>()?.let { f -> f.definingClass == threadType && f.type == LIST_TYPE } == true
+        }
+        .mapNotNull { walk[it].getReference<FieldReference>() }
+        .distinctBy { it.name }
+        .singleOrNull() ?: return null
+
+    val itemType = walk.indices.filter { at ->
+        walk[at].opcode == Opcode.INVOKE_INTERFACE &&
+            walk[at].getReference<MethodReference>()?.let { it.definingClass == LIST_TYPE && it.name == "get" } == true &&
+            walk.getOrNull(at + 1)?.opcode == Opcode.MOVE_RESULT_OBJECT &&
+            walk.getOrNull(at + 2)?.opcode == Opcode.CHECK_CAST
+    }.mapNotNull { walk[it + 2].getReference<TypeReference>()?.type }.distinct().singleOrNull() ?: return null
+
+    val firstRead = code.indices.firstOrNull {
+        it > storeAt && code[it].opcode == Opcode.IGET_OBJECT && readsSelf(it) && code[it].getReference<FieldReference>()?.type == LONG_TYPE
+    } ?: return null
+
+    // Verify p0 (this), p1 (source), p2 (key) are never overwritten before firstRead.
+    for (at in 0 until firstRead) {
+        if (code[at].writesAnyReg(self) || code[at].writesAnyReg(self + 1) || code[at].writesAnyReg(self + 2)) {
+            return null
+        }
+    }
+
+    val cursorClass = classDefByOrNull(cursorType) ?: return null
+    val cursorChain = generateSequence(cursorClass) { it.superclass?.let(::classDefByOrNull) }.toList()
+    val lookup = classDefByOrNull(threadType)?.methods?.singleOrNull {
+        it.name == indexRef.name &&
+            it.paramList() == indexRef.parameterTypes.map(CharSequence::toString) &&
+            it.returnType == "I"
+    } ?: return null
+    val firstInsn = lookup.implementation?.instructions?.firstOrNull() ?: return null
+    val cursorIdField = firstInsn.getReference<FieldReference>()?.takeIf {
+        firstInsn.opcode == Opcode.IGET_OBJECT && it.type == STRING_TYPE && cursorChain.any { c -> c.type == it.definingClass }
+    } ?: return null
+
+    val itemIdField = resolveDirectMessageItemIdField(itemType) ?: return null
+    val owner = read.definingClass
+
+    // Ensure every type/field/method accessed by the zero-reflection bridges is public.
+    val requiredTypes = listOf(owner, threadMethod.definingClass, threadType, cursorType, cursorIdField.definingClass, itemType, itemIdField.definingClass)
+    if (requiredTypes.any { !isPublicType(it) }) return null
+    if (!isPublicField(cursorField) || !isPublicField(sessionField) || !isPublicField(storeField) ||
+        !isPublicField(itemsField) || !isPublicField(cursorIdField) || !isPublicField(itemIdField) ||
+        !isPublicField(threadIdField) || !isPublicMethod(threadMethod)
+    ) {
+        return null
+    }
+
+    return LocalCursorTargets(
+        readMethod = read,
+        at = firstRead,
+        owner = owner,
+        cursorField = cursorField,
+        sessionField = sessionField,
+        storeField = storeField,
+        storeType = threadMethod.definingClass,
+        threadMethod = threadMethod,
+        threadType = threadType,
+        itemsField = itemsField,
+        cursorType = cursorType,
+        cursorIdField = cursorIdField,
+        itemType = itemType,
+        itemIdField = itemIdField,
+        threadIdField = threadIdField,
+    )
+}
 
 private fun Method.paramList(): List<String> = parameterTypes.map(CharSequence::toString)
 
@@ -484,6 +792,85 @@ val viewDmAnonymouslyPatch =
                         """.trimIndent(),
                         ExternalLabel("piko_instagram_seen", mutableSeen.getInstruction(0)),
                     )
+
+                    val localCursor = findLocalCursorTargets(readHere.threadIdField)
+                    if (localCursor != null) {
+                        GetCursorOfBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, ${localCursor.owner}
+                            iget-object p0, p0, ${localCursor.cursorField}
+                            return-object p0
+                            """.trimIndent(),
+                        )
+                        GetCursorSessionBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, ${localCursor.owner}
+                            iget-object p0, p0, ${localCursor.sessionField}
+                            return-object p0
+                            """.trimIndent(),
+                        )
+                        GetCursorItemsBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, ${localCursor.owner}
+                            iget-object p0, p0, ${localCursor.storeField}
+                            if-eqz p0, :piko_no_items
+                            check-cast p0, ${localCursor.storeType}
+                            check-cast p1, $DIRECT_THREAD_KEY
+                            invoke-virtual {p0, p1}, ${localCursor.threadMethod.definingClass}->${localCursor.threadMethod.name}($DIRECT_THREAD_KEY)${localCursor.threadType}
+                            move-result-object p0
+                            if-eqz p0, :piko_no_items
+                            iget-object p0, p0, ${localCursor.itemsField}
+                            return-object p0
+                            :piko_no_items
+                            const/4 p0, 0x0
+                            return-object p0
+                            """.trimIndent(),
+                        )
+                        GetCursorItemIdBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, ${localCursor.cursorType}
+                            iget-object p0, p0, ${localCursor.cursorIdField}
+                            return-object p0
+                            """.trimIndent(),
+                        )
+                        MoveCursorToBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, ${localCursor.cursorType}
+                            iput-object p1, p0, ${localCursor.cursorIdField}
+                            return-void
+                            """.trimIndent(),
+                        )
+                        GetDirectMessageItemIdBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, ${localCursor.itemType}
+                            iget-object p0, p0, ${localCursor.itemIdField}
+                            return-object p0
+                            """.trimIndent(),
+                        )
+                        GetDirectThreadKeyIdBridgeFingerprint.method.addInstructions(
+                            0,
+                            """
+                            check-cast p0, $DIRECT_THREAD_KEY
+                            iget-object p0, p0, ${localCursor.threadIdField}
+                            return-object p0
+                            """.trimIndent(),
+                        )
+                        val mutableReader = mutableClassDefBy(localCursor.owner).methods.single {
+                            it.name == localCursor.readMethod.name &&
+                                it.paramList() == localCursor.readMethod.paramList() &&
+                                it.returnType == localCursor.readMethod.returnType
+                        }
+                        mutableReader.addAtControlFlowLabel(
+                            localCursor.at,
+                            "invoke-static/range {p0 .. p2}, $KEEP_READ_EXTENSION->localCursor(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V",
+                        )
+                    }
 
                     val regs = method.reserveFreeRegisters(sendIndex, 5, 15)
                     val rFlag = regs[0]
