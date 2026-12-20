@@ -223,4 +223,101 @@ public class PikoInstantsDbTest {
         assertEquals(1, db.getAll().size());
         assertTrue(db.has("keep-me"));
     }
+
+    @Test
+    public void validVideoIsNotDowngradedToThumbnailOnlyAndThumbnailUpgradesToVideo() {
+        long nowSec = System.currentTimeMillis() / 1000;
+        String shorter = Long.toHexString(nowSec + 3_600);
+        String longer = Long.toHexString(nowSec + 86_400 * 7);
+        String videoUrl = "https://scontent-a.cdninstagram.com/v/t50/real_clip.mp4?oe=" + shorter;
+        String longerThumb = "https://scontent-b.cdninstagram.com/v/t51/real_thumb.jpg?oe=" + longer;
+
+        db.insertOrIgnore("v-keep", "ivy", "44", null, videoUrl, true, 1000L, "KEEP");
+        db.insertOrIgnore("v-keep", "ivy", "44", longerThumb, null, true, 2000L, "THUMB");
+        List<PikoInstantsDb.SavedInstant> kept = db.getAll();
+        assertEquals(1, kept.size());
+        assertEquals(videoUrl, kept.get(0).videoUrl);
+        assertEquals(longerThumb, kept.get(0).imageUrl);
+
+        db.insertOrIgnore("v-upgrade", "ivy", "44", longerThumb, null, true, null, null);
+        db.insertOrIgnore("v-upgrade", "ivy", "44", null, videoUrl, true, 3000L, "UP");
+        PikoInstantsDb.SavedInstant upgraded = db.getAll().stream()
+                .filter(row -> "v-upgrade".equals(row.mediaId)).findFirst().orElseThrow(AssertionError::new);
+        assertEquals(videoUrl, upgraded.videoUrl);
+        assertEquals(longerThumb, upgraded.imageUrl);
+        assertEquals("3000", upgraded.takenAtMillis);
+        assertEquals("UP", upgraded.shortcode);
+    }
+
+    @Test
+    public void metadataBackfillsWithoutReplacingLink() {
+        long nowSec = System.currentTimeMillis() / 1000;
+        String sameExpiry = Long.toHexString(nowSec + 86_400);
+        String firstUrl = "https://scontent-a.cdninstagram.com/v/t51/meta_n.jpg?oe=" + sameExpiry;
+        String secondUrl = "https://scontent-b.cdninstagram.com/v/t51/meta_n.jpg?oe=" + sameExpiry;
+
+        db.insertOrIgnore("meta-1", "jay", "55", firstUrl, null, false, null, null);
+        db.insertOrIgnore("meta-2", "jay", "55", secondUrl, null, false, 7777L, "CODE1");
+
+        List<PikoInstantsDb.SavedInstant> saved = db.getAll();
+        assertEquals(1, saved.size());
+        assertEquals(firstUrl, saved.get(0).imageUrl);
+        assertEquals("7777", saved.get(0).takenAtMillis);
+        assertEquals("CODE1", saved.get(0).shortcode);
+    }
+
+    @Test
+    public void deduplicateVideoPreservesWorkingPreviewThumbnail() {
+        long nowSec = System.currentTimeMillis() / 1000;
+        String shorter = Long.toHexString(nowSec + 3_600);
+        String longer = Long.toHexString(nowSec + 86_400 * 7);
+        String deadThumb = "https://scontent-a.cdninstagram.com/v/t51/dead_thumb.jpg?oe=1";
+        String liveThumb = "https://scontent-b.cdninstagram.com/v/t51/live_thumb.jpg?oe=" + longer;
+        String shorterVideo = "https://scontent-a.cdninstagram.com/v/t50/shared.mp4?oe=" + shorter;
+        String longerVideo = "https://scontent-b.cdninstagram.com/v/t50/shared.mp4?oe=" + longer;
+
+        android.content.ContentValues older = new android.content.ContentValues();
+        older.put("media_id", "vid-old-live-thumb");
+        older.put("image_url", liveThumb);
+        older.put("video_url", shorterVideo);
+        older.put("is_video", 1);
+        older.put("ts", 1000L);
+        older.put("expires_at", (nowSec + 3_600) * 1000L);
+        db.getWritableDatabase().insert("saved_instants", null, older);
+
+        android.content.ContentValues newer = new android.content.ContentValues();
+        newer.put("media_id", "vid-new-dead-thumb");
+        newer.put("image_url", deadThumb);
+        newer.put("video_url", longerVideo);
+        newer.put("is_video", 1);
+        newer.put("ts", 2000L);
+        newer.put("expires_at", (nowSec + 86_400 * 7) * 1000L);
+        db.getWritableDatabase().insert("saved_instants", null, newer);
+
+        assertEquals(1, db.deduplicate());
+        List<PikoInstantsDb.SavedInstant> saved = db.getAll();
+        assertEquals(1, saved.size());
+        assertEquals(longerVideo, saved.get(0).videoUrl);
+        assertEquals(liveThumb, saved.get(0).imageUrl);
+    }
+
+    @Test
+    public void deleteIfThumbUrlMatchesSparesRenewedAndValidVideoRows() {
+        long nowSec = System.currentTimeMillis() / 1000;
+        String future = Long.toHexString(nowSec + 86_400);
+        String oldImg = "https://scontent-a.cdninstagram.com/v/t51/renew_n.jpg?oe=1";
+        String newImg = "https://scontent-b.cdninstagram.com/v/t51/renew_n.jpg?oe=" + future;
+        String liveVid = "https://scontent-b.cdninstagram.com/v/t50/live.mp4?oe=" + future;
+
+        db.insertOrIgnore("r-1", "kim", "66", oldImg, null, false, null, null);
+        db.insertOrIgnore("r-2", "kim", "66", newImg, null, false, null, null);
+        assertFalse(db.deleteIfThumbUrlMatches("r-1", oldImg));
+        assertTrue(db.has("r-1"));
+        assertTrue(db.deleteIfThumbUrlMatches("r-1", newImg));
+        assertFalse(db.has("r-1"));
+
+        db.insertOrIgnore("v-live", "kim", "66", oldImg, liveVid, true, null, null);
+        assertFalse(db.deleteIfThumbUrlMatches("v-live", oldImg));
+        assertTrue(db.has("v-live"));
+    }
 }

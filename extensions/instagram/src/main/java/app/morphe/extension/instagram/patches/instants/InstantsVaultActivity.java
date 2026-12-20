@@ -155,8 +155,8 @@ public final class InstantsVaultActivity {
         private final List<Tile> tiles = new ArrayList<>();
         private ScrollView scroll;
         private final Runnable sweep = this::sweepVisible;
-        /** Rows whose link came back dead, drained in one pass so a bad batch redraws once. */
-        private final Set<String> doomed = new HashSet<>();
+        /** Rows whose link came back dead, mapped to the failed URL so renewed rows aren't deleted. */
+        private final Map<String, String> doomed = new HashMap<>();
         private final Runnable drainDoomed = this::forgetDoomed;
 
         Controller(Activity activity) {
@@ -386,7 +386,10 @@ public final class InstantsVaultActivity {
                 if (wanted && !tile.loaded) {
                     tile.loaded = true;
                     thumbs.load(tile.thumbUrl, tile.row.mediaId, tile.image, dead -> {
-                        if (dead) forgetLater(tile.row.mediaId);
+                        boolean hasValidVideo = "1".equals(tile.row.videoFlag)
+                                && tile.row.videoUrl != null && !tile.row.videoUrl.isEmpty()
+                                && !MediaUrls.isExpired(tile.row.videoUrl);
+                        if (dead && !hasValidVideo) forgetLater(tile.row.mediaId, tile.thumbUrl);
                         else tile.unavailable.setVisibility(View.VISIBLE);
                     });
                 } else if (!wanted && tile.loaded) {
@@ -437,17 +440,30 @@ public final class InstantsVaultActivity {
             return new File(new File(activity.getCacheDir(), "instants_thumbs"), mediaId + ".jpg");
         }
 
-        private void forgetLater(String mediaId) {
-            doomed.add(mediaId);
+        private void forgetLater(String mediaId, String failedUrl) {
+            doomed.put(mediaId, failedUrl);
             ui.removeCallbacks(drainDoomed);
             ui.postDelayed(drainDoomed, 300);
         }
 
         private void forgetDoomed() {
             if (doomed.isEmpty()) return;
-            for (String id : doomed) drop(id);
+            PikoInstantsDb db = PikoInstantsDb.getInstance(activity);
+            boolean changed = false;
+            for (Map.Entry<String, String> entry : doomed.entrySet()) {
+                String id = entry.getKey();
+                if (db.deleteIfThumbUrlMatches(id, entry.getValue())) {
+                    selectedIds.remove(id);
+                    File f = cacheFile(id);
+                    if (f != null) f.delete();
+                    for (int i = items.size() - 1; i >= 0; i--) {
+                        if (id.equals(items.get(i).mediaId)) items.remove(i);
+                    }
+                    changed = true;
+                }
+            }
             doomed.clear();
-            rebuildContent();
+            if (changed) rebuildContent();
         }
 
         private void drop(String mediaId) {
