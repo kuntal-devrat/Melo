@@ -856,6 +856,19 @@ public class ScreenBuilder {
                     )
             );
         }
+        if (SettingsStatus.keepChatsReadLocally) {
+            addPreference(
+                    helper.availableWhen(
+                            helper.switchPreference(
+                                    str("piko_keep_chats_read_locally"),
+                                    str("piko_keep_chats_read_locally_desc"),
+                                    Settings.KEEP_CHATS_READ_LOCALLY
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.VIEW_DM_ANONYMOUSLY)
+                                    || SharedPref.getBooleanPref(Settings.TURN_ON_ALL_GHOST_MODES)
+                    )
+            );
+        }
         if (SettingsStatus.markAsReadAfterReply) {
             addPreference(
                     helper.availableWhen(
