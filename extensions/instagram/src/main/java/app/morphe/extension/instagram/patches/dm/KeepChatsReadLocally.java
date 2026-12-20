@@ -104,16 +104,19 @@ public final class KeepChatsReadLocally {
 
     public static void markReadLocally(UserSession session, Object seenMutation,
                                        String threadId, String messageId) {
-        if (session == null) return;
+        if (session == null || seenMutation == null) return;
+        String accountId = null;
+        ReadHereStore activeStore = null;
+        ReadHereStore.RollbackToken rollback = null;
         try {
-            // Persist before optimistic UI transition so inbox refreshes and restarts keep it read.
-            String accountId = safeUserId(session);
+            // Persist before optimistic UI transition so queued listeners, refreshes, and restarts keep it read.
+            accountId = safeUserId(session);
             if (accountId != null && threadId != null && !threadId.isEmpty()
                     && messageId != null && !messageId.isEmpty()) {
-                store().record(accountId, threadId, messageId, System.currentTimeMillis());
+                activeStore = store();
+                rollback = activeStore.record(accountId, threadId, messageId, System.currentTimeMillis());
             }
 
-            if (seenMutation == null) return;
             Class<?> storeGetterClass = Class.forName(getStoreGetterClassName());
             Method storeGetter = storeGetterClass.getMethod(
                     getStoreGetterMethodName(), UserSession.class);
@@ -132,6 +135,9 @@ public final class KeepChatsReadLocally {
                 applyLifecycle.invoke(null, seenMutation, threadStore, "uploaded");
             } catch (Throwable uploadedError) {
                 // Roll back the optimistic queued marker so UI doesn't stay read without a committed marker.
+                if (activeStore != null && rollback != null) {
+                    activeStore.restore(rollback);
+                }
                 try {
                     applyLifecycle.invoke(null, seenMutation, threadStore, "upload_failed_permanent");
                 } catch (Throwable rollbackError) {
@@ -203,27 +209,40 @@ public final class KeepChatsReadLocally {
      */
     static final class ReadHereStore {
         private final SharedPreferences prefs;
-        private final LinkedHashMap<String, String> chats = new LinkedHashMap<>();
+        private final LinkedHashMap<String, Entry> chats = new LinkedHashMap<>();
         private boolean loaded;
 
         ReadHereStore(SharedPreferences prefs) {
             this.prefs = prefs;
         }
 
-        synchronized void record(String accountId, String threadId, String messageId, long now) {
+        static final class RollbackToken {
+            final String key;
+            final String recordedMessageId;
+            final Entry previous;
+
+            RollbackToken(String key, String recordedMessageId, Entry previous) {
+                this.key = key;
+                this.recordedMessageId = recordedMessageId;
+                this.previous = previous;
+            }
+        }
+
+        synchronized RollbackToken record(String accountId, String threadId, String messageId, long now) {
             if (accountId == null || threadId == null || messageId == null
                     || accountId.isEmpty() || threadId.isEmpty() || messageId.isEmpty()) {
-                return;
+                return null;
             }
             load();
             String key = key(accountId, threadId);
-            String existing = chats.get(key);
+            Entry existing = chats.get(key);
             // Don't regress the local watermark if a stale callback arrives for an older message.
-            if (existing != null && !existing.equals(messageId) && isReadOrEarlier(existing, messageId)) {
-                return;
+            if (existing != null && !existing.messageId.equals(messageId)
+                    && isReadOrEarlier(existing.messageId, messageId)) {
+                return null;
             }
             chats.remove(key);
-            chats.put(key, messageId);
+            chats.put(key, new Entry(key, now, messageId));
             SharedPreferences.Editor editor = prefs == null ? null
                     : prefs.edit().putString(key, now + "/" + messageId);
             Iterator<String> oldest = chats.keySet().iterator();
@@ -233,12 +252,35 @@ public final class KeepChatsReadLocally {
                 if (editor != null) editor.remove(evicted);
             }
             if (editor != null) editor.apply();
+            return new RollbackToken(key, messageId, existing);
+        }
+
+        synchronized void restore(RollbackToken token) {
+            if (token == null) return;
+            load();
+            Entry current = chats.get(token.key);
+            // Only undo if no newer watermark replaced this attempt.
+            if (current == null || !current.messageId.equals(token.recordedMessageId)) {
+                return;
+            }
+            SharedPreferences.Editor editor = prefs == null ? null : prefs.edit();
+            if (token.previous == null) {
+                chats.remove(token.key);
+                if (editor != null) editor.remove(token.key);
+            } else {
+                chats.put(token.key, token.previous);
+                if (editor != null) {
+                    editor.putString(token.key, token.previous.timestamp + "/" + token.previous.messageId);
+                }
+            }
+            if (editor != null) editor.apply();
         }
 
         synchronized boolean isReadUpTo(String accountId, String threadId, String messageId) {
             if (accountId == null || threadId == null || messageId == null) return false;
             load();
-            return isReadOrEarlier(chats.get(key(accountId, threadId)), messageId);
+            Entry entry = chats.get(key(accountId, threadId));
+            return entry != null && isReadOrEarlier(entry.messageId, messageId);
         }
 
         synchronized boolean isEmpty() {
@@ -268,7 +310,7 @@ public final class KeepChatsReadLocally {
             for (int i = 0; i < entries.size(); i++) {
                 Entry entry = entries.get(i);
                 if (i < surplus) dropped.add(entry.key);
-                else chats.put(entry.key, entry.messageId);
+                else chats.put(entry.key, entry);
             }
             if (!dropped.isEmpty()) {
                 SharedPreferences.Editor editor = prefs.edit();

@@ -302,31 +302,34 @@ private fun BytecodePatchContext.findReadHereTargets(
         unreadCode[it].opcode == Opcode.IGET_OBJECT &&
             (unreadCode[it] as TwoRegisterInstruction).registerB == self
     }
-    val inlinedFlags = if (holderReads.size == 1) {
-        val loadAt = holderReads.first()
-        val holderField = unreadCode[loadAt].getReference<FieldReference>() ?: return null
-        val holderReg = (unreadCode[loadAt] as OneRegisterInstruction).registerA
-        val getters = summaryClass.methods.filter {
-            !AccessFlags.STATIC.isSet(it.accessFlags) && it.implementation != null &&
-                it.paramList().isEmpty() && it.returnType == "Z"
-        }.mapNotNull { getter -> lockedGetterRefs(getter, holderField)?.let { getter to it } }
+    val inlinedFlags = when (holderReads.size) {
+        0 -> emptyList()
+        1 -> {
+            val loadAt = holderReads.first()
+            val holderField = unreadCode[loadAt].getReference<FieldReference>() ?: return null
+            val holderReg = (unreadCode[loadAt] as OneRegisterInstruction).registerA
+            val getters = summaryClass.methods.filter {
+                !AccessFlags.STATIC.isSet(it.accessFlags) && it.implementation != null &&
+                    it.paramList().isEmpty() && it.returnType == "Z"
+            }.mapNotNull { getter -> lockedGetterRefs(getter, holderField)?.let { getter to it } }
 
-        fun Instruction.readsHolder() =
-            opcode in IGET_OPCODES && (this as TwoRegisterInstruction).registerB == holderReg
-        fun Instruction.asksSummary() =
-            opcode == Opcode.INVOKE_VIRTUAL &&
-                (this as FiveRegisterInstruction).registerC == self &&
-                getReference<MethodReference>()?.definingClass == summaryClass.type
+            fun Instruction.readsHolder() =
+                opcode in IGET_OPCODES && (this as TwoRegisterInstruction).registerB == holderReg
+            fun Instruction.asksSummary() =
+                opcode == Opcode.INVOKE_VIRTUAL &&
+                    (this as FiveRegisterInstruction).registerC == self &&
+                    getReference<MethodReference>()?.definingClass == summaryClass.type
 
-        (loadAt + 1 until stop).filter { unreadCode[it].readsHolder() }.mapNotNull { start ->
-            val end = (start + 1 until stop).firstOrNull {
-                unreadCode[it].readsHolder() || unreadCode[it].asksSummary()
-            } ?: stop
-            val refs = unreadCode.subList(start, end).mapNotNull { it.getReference<Reference>()?.toString() }
-            getters.singleOrNull { it.second == refs }?.first
+            (loadAt + 1 until stop).filter { unreadCode[it].readsHolder() }.map { start ->
+                val end = (start + 1 until stop).firstOrNull {
+                    unreadCode[it].readsHolder() || unreadCode[it].asksSummary()
+                } ?: stop
+                val refs = unreadCode.subList(start, end).mapNotNull { it.getReference<Reference>()?.toString() }
+                // Fail discovery rather than silently omitting an unmatched or ambiguous unread predicate.
+                getters.singleOrNull { it.second == refs }?.first ?: return null
+            }
         }
-    } else {
-        emptyList()
+        else -> return null
     }
 
     val flagMethods = (directFlags + inlinedFlags).distinctBy { it.name }

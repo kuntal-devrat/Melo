@@ -8,6 +8,7 @@ package app.morphe.extension.instagram.patches.dm;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -80,5 +81,35 @@ public class KeepChatsReadLocallyTest {
         assertFalse(store.isReadUpTo("123", "thread-0", "100"));
         assertTrue(store.isReadUpTo("123", "thread-1", "100"));
         assertTrue(store.isReadUpTo("123", "thread-" + KeepChatsReadLocally.MAX_CHATS, "100"));
+    }
+
+    @Test
+    public void restoreUndoesFailedWriteWithoutClobberingNewerWatermark() {
+        KeepChatsReadLocally.ReadHereStore store = new KeepChatsReadLocally.ReadHereStore(prefs);
+
+        // First write on a thread: rollback removes it from memory and prefs.
+        KeepChatsReadLocally.ReadHereStore.RollbackToken first =
+                store.record("123", "thread-a", "100", 1000L);
+        store.restore(first);
+        assertFalse(store.isReadUpTo("123", "thread-a", "100"));
+        assertFalse(new KeepChatsReadLocally.ReadHereStore(prefs).isReadUpTo("123", "thread-a", "100"));
+
+        // Advancing an existing watermark: rollback restores the prior entry.
+        store.record("123", "thread-a", "200", 2000L);
+        assertNull(store.record("123", "thread-a", "150", 2500L)); // stale no-op
+        KeepChatsReadLocally.ReadHereStore.RollbackToken advance =
+                store.record("123", "thread-a", "300", 3000L);
+        store.restore(advance);
+        KeepChatsReadLocally.ReadHereStore reloaded = new KeepChatsReadLocally.ReadHereStore(prefs);
+        assertTrue(reloaded.isReadUpTo("123", "thread-a", "200"));
+        assertFalse(reloaded.isReadUpTo("123", "thread-a", "300"));
+        assertEquals("2000/200", prefs.getString(KeepChatsReadLocally.ReadHereStore.key("123", "thread-a"), null));
+
+        // If a newer watermark replaced the attempted write, rollback must not clobber it.
+        KeepChatsReadLocally.ReadHereStore.RollbackToken staleAttempt =
+                store.record("123", "thread-a", "400", 4000L);
+        store.record("123", "thread-a", "500", 5000L);
+        store.restore(staleAttempt);
+        assertTrue(store.isReadUpTo("123", "thread-a", "500"));
     }
 }
