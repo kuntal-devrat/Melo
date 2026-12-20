@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-20T03:55:22",
-  "description": "Meloneko v0.2.0-dev.3 (Pre-release) for Instagram 459.1.0.56.68 (Morphe Patcher 2.8.2)\n\n#### Bug Fixes\n- fix(instants): address follow-up CodeRabbit findings on PR #23 (`b5c65f0`)\n- fix(instagram): address CodeRabbit review findings on PR #23 (`0bbb78f`)\n- fix(instagram): dedupe Instants, fix profile chip placement, and keep ghost chats read locally (`70da1e5`)",
-  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.2.0-dev.3/patches-0.2.0-dev.3.mpp",
+  "created_at": "2026-12-20T15:29:25",
+  "description": "Meloneko v0.2.0-dev.4 (Pre-release) for Instagram 459.1.0.56.68 (Morphe Patcher 2.8.2)\n\n#### Bug Fixes\n- fix(instagram): advance in-thread read cursor locally in ghost mode (#22) (`fde7fb3`)\n- fix(instagram): roll back read watermark on failed upload and require all inlined flags (#22) (`a2a2646`)\n- fix(instagram): persist locally read DMs across refresh and restart (#22) (`1cd85f1`)",
+  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.2.0-dev.4/patches-0.2.0-dev.4.mpp",
   "signature_download_url": "",
-  "version": "0.2.0-dev.3"
+  "version": "0.2.0-dev.4"
 }
