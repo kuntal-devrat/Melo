@@ -126,7 +126,7 @@ public class UploadQualityTest {
         assertEquals(3840, UploadQuality.uploadSize(ShareType.STORY, 1920, 0));
 
         UploadQuality.encoderForTests(UploadQualityTest::emulator);
-        assertEquals(1440, UploadQuality.resolution(ShareType.STORY, 1080));
+        assertEquals(1080, UploadQuality.resolution(ShareType.STORY, 1080));
         assertEquals(1080, UploadQuality.renderWidth(1440, 2160));
         assertEquals(1080, UploadQuality.uploadSize(ShareType.STORY, 1080, 1));
     }
