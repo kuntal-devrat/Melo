@@ -832,7 +832,7 @@ public final class InstantsVaultActivity {
                         Utils.setClipboard(MediaUrls.forViewing(url));
                         Utils.showToastShort(str("piko_copied_media_link"));
                     } else {
-                        ActivityHook.handleUrlIntent(opensVideo, url);
+                        ActivityHook.openMediaExternally(activity, url, opensVideo);
                     }
                 } catch (Exception e) {
                     PikoUtils.logger(e);
