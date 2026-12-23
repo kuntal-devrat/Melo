@@ -21,6 +21,11 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Field;
+import java.time.Duration;
+
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowSystemClock;
 
 import app.morphe.extension.crimera.sharedPreference.SharedPref;
 import app.morphe.extension.instagram.settings.Settings;
@@ -123,5 +128,38 @@ public class ReelCornersTest {
         assertFalse(singlePhoto.getClipToOutline());
         assertFalse(carouselPhoto.getClipToOutline());
         assertEquals(original, videoFrame.getOutlineProvider());
+    }
+
+    @Test
+    public void retriesDiscoveryAfterCooldownExpires() throws Exception {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
+        Activity activity = controller.get();
+        FrameLayout root = new FrameLayout(activity);
+        activity.setContentView(root);
+        controller.visible();
+
+        Field memberField = ReelCorners.class.getDeclaredField("MEMBER");
+        memberField.setAccessible(true);
+        RoundedViewWatcher.Member member = (RoundedViewWatcher.Member) memberField.get(null);
+
+        SharedPref.setBooleanPref(Settings.ROUNDED_REEL_CORNERS.key, true);
+
+        // Initial empty layout pass starts the cooldown window.
+        member.preDraw(activity, true);
+
+        // A Reel appears shortly after, still inside the cooldown window.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100));
+        View reel = new View(activity);
+        reel.setId(VIDEO_ID);
+        reel.layout(0, 0, 1080, 1920);
+        root.addView(reel);
+
+        member.preDraw(activity, true);
+        assertFalse(reel.getClipToOutline());
+
+        // Advance past the remaining cooldown; the scheduled retry sets retryDue.
+        ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(250));
+        member.preDraw(activity, false);
+        assertTrue(reel.getClipToOutline());
     }
 }

@@ -107,7 +107,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Recommended flags` | Curated MobileConfig flag presets | On | Piko |
 | `Remove empty bottom space` | Removes extra bottom padding under the navigation bar | On | Piko |
 | `Resume Reels after scrolling` | Resumes Reels playback positions after scrolling back | On | Piko |
-| `Rounded media corners in feed and story` | Rounds feed/story media corners and optionally enables carousel peek (toggles off by default in Story and Posts) | On | [vippium](https://github.com/vippium) ([piko#2432](https://github.com/crimera/piko/pull/2432)) |
+| `Rounded media corners in feed, story and reels` | Rounds feed, story, and reel media corners (following video bounds on letterboxed Reels) and optionally enables carousel peek (toggles off by default in Story, Posts, and Reels) | On | [vippium](https://github.com/vippium) ([piko#2432](https://github.com/crimera/piko/pull/2432)) + [HushGram](https://github.com/SysAdminDoc/HushGram) |
 | `Sanitize share links` | Removes tracking parameters from shared URLs | On | Piko |
 | `Save chat photos and videos` | Adds native Save to long-press menu on plain gallery photos and videos in DMs (toggle off by default in Downloads) | On | [jizzy002](https://github.com/jizzy002) ([HushGram#1040](https://github.com/SysAdminDoc/HushGram/pull/1040)) |
 | `Save Instants` | Archives viewed Instants locally | On | Piko |
@@ -118,6 +118,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Swipe through a chat's reels` | Lets you swipe continuously through reels shared inside a DM thread (toggle off by default in Direct Messages) | On | [HushGram](https://github.com/SysAdminDoc/HushGram) + Meloneko |
 | `Theme` | Material You dynamic seed color picker (light/dark seeds + white light-mode background) and AMOLED theming | On | Piko + Meloneko |
 | `Unlock developer options` | Unlocks Instagram Developer Options via long-press on the home icon | On | Piko |
+| `Upload at full quality` | Raises video and photo upload quality caps for Stories, Instants, and optionally posts, reels, and DMs, plus gallery transcode presets for Instants (toggles off by default in Story and Instants) | On | [HushGram](https://github.com/SysAdminDoc/HushGram) |
 | `Upload instants from gallery` | Picks photos or videos from gallery in the Instants camera with pinch/pan framing, H.264 transcoding, Cancel/Confirm controls, and optional long videos (toggles off by default in Instants) | On | [@vippium](https://github.com/vippium) ([Melo#9](https://github.com/kuntal-devrat/Melo/pull/9)) + Meloneko |
 | `View DMs anonymously` | Prevents sending read receipts in DMs | On | Piko |
 | `View live anonymously` | Prevents joining viewer lists in Livestreams | On | Piko |

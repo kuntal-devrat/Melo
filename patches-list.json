@@ -2088,8 +2088,8 @@
       "options": []
     },
     {
-      "name": "Rounded media corners in feed and story",
-      "description": "Rounds the corners of feed post media and stories, and optionally shows the next carousel page peeking in from the right edge. Turn the switches on in Meloneko settings > Story and > Posts.",
+      "name": "Rounded media corners in feed, story and reels",
+      "description": "Rounds the corners of feed post media, stories and reels, and optionally shows the next carousel page peeking in from the right edge. Turn the switches on in Meloneko settings > Story, > Posts and > Reels.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -2390,6 +2390,35 @@
     {
       "name": "Unlock developer options",
       "description": "Unlocks developer option by long pressing home icon",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "com.instagram.android",
+          "name": "Instagram",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": "#FC483C",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "459.1.0.56.68",
+              "versionCodes": {
+                "ARM64_V8A": 386514750
+              },
+              "isExperimental": false,
+              "minSdk": 28,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Upload at full quality",
+      "description": "Raises video and photo upload quality caps for Stories, Instants, and optionally posts and reels (bitrate up to 50 Mbps, resolution up to 2160p, frame rate up to 120 fps, higher JPEG quality and size). All switches start off in Settings > Story and Settings > Instants.",
       "default": true,
       "category": null,
       "compatiblePackages": [

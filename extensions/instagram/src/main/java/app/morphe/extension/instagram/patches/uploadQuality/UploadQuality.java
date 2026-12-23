@@ -41,19 +41,28 @@ public final class UploadQuality {
         boolean takes(int width, int height, int fps);
     }
 
-    /** Width requested by {@link #resolution} for {@link #renderWidth} later in the same step. */
-    private static final ThreadLocal<Integer> WANTED = new ThreadLocal<>();
+    private static final class WidthRequest {
+        final int original;
+        final int wanted;
+
+        WidthRequest(int original, int wanted) {
+            this.original = original;
+            this.wanted = wanted;
+        }
+    }
+
+    /** Original and requested widths passed from {@link #resolution} to {@link #renderWidth} on the same thread. */
+    private static final ThreadLocal<WidthRequest> WANTED = new ThreadLocal<>();
 
     private static volatile Encoder encoder;
     private static volatile boolean encoderRead;
-    private static volatile int lastWidth = WIDTH_1080;
 
     private UploadQuality() {
     }
 
     /**
      * Injected at the start of Instagram's {@code high_quality_media_upload} check.
-     * Returning {@code true} gives covered uploads Instagram's high-quality path (1080p / 9 Mbps);
+     * Returning {@code true} uses Instagram's high-quality path (1080p / 9 Mbps);
      * returning {@code false} lets Instagram's own check run.
      */
     public static boolean fullQuality(Object shareType) {
@@ -78,8 +87,9 @@ public final class UploadQuality {
     }
 
     /**
-     * Raises the width requested of Instagram's width step. Choices above 1440 ask the step for
-     * 1440 and store the target in {@link #WANTED} so {@link #renderWidth} finishes raising it.
+     * Raises the width requested of Instagram's width step when the encoder can handle it.
+     * Choices above 1440 ask the step for up to 1440 and store the target in {@link #WANTED}
+     * so {@link #renderWidth} finishes raising it.
      */
     public static int resolution(Object shareType, int instagram) {
         WANTED.remove();
@@ -87,8 +97,14 @@ public final class UploadQuality {
             if (!covered(shareType)) return instagram;
             int wanted = parseInt(SharedPref.getStringPref(Settings.UPLOAD_VIDEO_RESOLUTION), 0);
             if (wanted <= instagram) return instagram;
-            WANTED.set(wanted);
-            return Math.min(wanted, STEP_TOP);
+            Encoder phone = encoder();
+            if (phone == null) return instagram;
+            int target = Math.min(wanted, STEP_TOP);
+            if (!phone.takes(target, portraitHeight(target), 0)) {
+                target = instagram;
+            }
+            WANTED.set(new WidthRequest(instagram, wanted));
+            return target;
         } catch (Throwable ignored) {
             return instagram;
         }
@@ -96,20 +112,20 @@ public final class UploadQuality {
 
     /** Raises the width after Instagram's width cap, bounded by source width and H.264 encoder limits. */
     public static int renderWidth(int width, int source) {
-        Integer wanted = WANTED.get();
+        WidthRequest request = WANTED.get();
         WANTED.remove();
         try {
-            if (wanted == null || width <= 0) return width;
+            if (request == null || width <= 0) return width;
+            int fallback = request.original > 0 && request.original < width ? request.original : width;
             Encoder phone = encoder();
-            if (phone == null) return width;
-            int top = Math.max(width, Math.min(wanted, source)) & ~1;
+            if (phone == null) return fallback;
+            int top = Math.max(width, Math.min(request.wanted, source)) & ~1;
             int[] widths = {top, STEP_TOP, WIDTH_1080};
             for (int candidate : widths) {
                 if (candidate > top || !phone.takes(candidate, portraitHeight(candidate), 0)) continue;
-                lastWidth = candidate;
                 return candidate;
             }
-            return width;
+            return fallback;
         } catch (Throwable ignored) {
             return width;
         }
@@ -120,7 +136,6 @@ public final class UploadQuality {
         try {
             if (server <= 0 || !covered(shareType)) return server;
             int serverWidth = shortSide != 0 ? server : server * 9 / 16;
-            lastWidth = serverWidth;
             int choice = parseInt(SharedPref.getStringPref(Settings.UPLOAD_VIDEO_RESOLUTION), 0);
             if (choice <= serverWidth) return server;
             Encoder phone = encoder();
@@ -128,7 +143,6 @@ public final class UploadQuality {
             int[] widths = {choice, STEP_TOP, WIDTH_1080};
             for (int width : widths) {
                 if (width > choice || width <= serverWidth || !phone.takes(width, portraitHeight(width), 0)) continue;
-                lastWidth = width;
                 return shortSide != 0 ? width : portraitHeight(width);
             }
             return server;
@@ -137,16 +151,33 @@ public final class UploadQuality {
         }
     }
 
-    /** Raises video frame rate for covered uploads; above 60 fps requires H.264 encoder support. */
+    /**
+     * Raises video frame rate for covered uploads where the caller does not supply dimensions.
+     * Above 60 fps checks against the configured resolution floor (at least 1080p).
+     */
     public static int frameRate(Object shareType, int instagram) {
+        try {
+            int configured = parseInt(SharedPref.getStringPref(Settings.UPLOAD_VIDEO_RESOLUTION), 0);
+            return frameRateForWidth(shareType, instagram, Math.max(WIDTH_1080, configured));
+        } catch (Throwable ignored) {
+            return instagram;
+        }
+    }
+
+    /** Raises video frame rate, validating above 60 fps against this upload's own resolved size. */
+    public static int frameRate(Object shareType, int instagram, int size, int shortSide) {
+        int width = size > 0 ? (shortSide != 0 ? size : size * 9 / 16) : 0;
+        return frameRateForWidth(shareType, instagram, width);
+    }
+
+    private static int frameRateForWidth(Object shareType, int instagram, int width) {
         try {
             if (!covered(shareType)) return instagram;
             int fps = parseInt(SharedPref.getStringPref(Settings.UPLOAD_FRAME_RATE), 0);
             if (fps <= instagram) return instagram;
             if (fps > FPS_60) {
                 Encoder phone = encoder();
-                int width = lastWidth;
-                if (phone == null || !phone.takes(width, portraitHeight(width), fps)) fps = FPS_60;
+                if (phone == null || width <= 0 || !phone.takes(width, portraitHeight(width), fps)) fps = FPS_60;
                 if (fps <= instagram) return instagram;
             }
             return fps;
@@ -155,7 +186,10 @@ public final class UploadQuality {
         }
     }
 
-    /** Raises JPEG compression quality (0 keeps Instagram's value) when Stories or Instants boost is on. */
+    /**
+     * Raises JPEG compression quality (0 keeps Instagram's value).
+     * Instagram's photo setup hook has no share type, so this applies whenever either switch is on.
+     */
     public static int photoQuality(int instagram) {
         try {
             if (instagram <= 0 || !anyPhotoQualityEnabled()) return instagram;
@@ -167,7 +201,10 @@ public final class UploadQuality {
         }
     }
 
-    /** Enables Instagram's 3072 / 4096 / 8192 photo size tiers up to the chosen longest side. */
+    /**
+     * Enables Instagram's 3072 / 4096 / 8192 photo size tiers up to the chosen longest side.
+     * Instagram's photo size hook has no share type, so this applies whenever either switch is on.
+     */
     public static int photoTier(int edge, int instagram) {
         try {
             if (instagram != 0 || !anyPhotoQualityEnabled()) return instagram;
@@ -262,8 +299,8 @@ public final class UploadQuality {
                     found = (width, height, fps) -> fps > 0
                             ? video.areSizeAndRateSupported(width, height, fps)
                             : video.isSizeSupported(width, height);
+                    break;
                 }
-                break;
             }
         } catch (Throwable ignored) {
         }
@@ -287,7 +324,6 @@ public final class UploadQuality {
     static void resetForTests() {
         encoder = null;
         encoderRead = false;
-        lastWidth = WIDTH_1080;
         WANTED.remove();
     }
 }

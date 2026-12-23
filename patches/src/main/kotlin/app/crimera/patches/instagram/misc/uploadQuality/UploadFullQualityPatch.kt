@@ -55,6 +55,7 @@ private const val BITRATE_HOOK = "$UPLOAD_QUALITY->bitrate(Ljava/lang/Object;I)I
 private const val RESOLUTION_HOOK = "$UPLOAD_QUALITY->resolution(Ljava/lang/Object;I)I"
 private const val RENDER_WIDTH_HOOK = "$UPLOAD_QUALITY->renderWidth(II)I"
 private const val FRAME_RATE_HOOK = "$UPLOAD_QUALITY->frameRate(Ljava/lang/Object;I)I"
+private const val FRAME_RATE_SIZE_HOOK = "$UPLOAD_QUALITY->frameRate(Ljava/lang/Object;III)I"
 private const val PHOTO_QUALITY_HOOK = "$UPLOAD_QUALITY->photoQuality(I)I"
 private const val PHOTO_TIER_HOOK = "$UPLOAD_QUALITY->photoTier(II)I"
 private const val UPLOAD_SIZE_HOOK = "$UPLOAD_QUALITY->uploadSize(Ljava/lang/Object;II)I"
@@ -602,7 +603,7 @@ private fun BytecodePatchContext.raiseUploadSize(settings: UploadSettings) {
             move v${settings.size}, v$answer
             const/4 v${settings.expand}, 0x0
             :rate
-            invoke-static { v$share, v${settings.frameRate} }, $FRAME_RATE_HOOK
+            invoke-static { v$share, v${settings.frameRate}, v${settings.size}, v${settings.shortSide} }, $FRAME_RATE_SIZE_HOOK
             move-result v${settings.frameRate}
         """.trimIndent(),
     )

@@ -35,6 +35,9 @@ public final class ReelCorners {
     private static volatile int[] cachedIds;
     private static WeakReference<ViewGroup> cachedHost = new WeakReference<>(null);
     private static long lastDecorScanAt = -DECOR_SCAN_COOLDOWN_MS;
+    private static WeakReference<View> retryDecor = new WeakReference<>(null);
+    private static Runnable retryRunnable;
+    private static boolean retryDue;
 
     private ReelCorners() {
     }
@@ -62,8 +65,47 @@ public final class ReelCorners {
 
     static void unwatch(Activity activity) {
         try {
+            if (activity != null && activity.getWindow() != null
+                    && activity.getWindow().getDecorView() == retryDecor.get()) {
+                cancelRetry();
+            }
             RoundedViewWatcher.leave(activity, MEMBER);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static void scheduleRetry(View decor, long delayMs) {
+        if (retryRunnable != null && retryDecor.get() == decor) return;
+        cancelRetry();
+        Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                if (retryRunnable != this) return;
+                retryRunnable = null;
+                View target = retryDecor.get();
+                retryDecor = new WeakReference<>(null);
+                if (!wanted() || target == null || !target.isAttachedToWindow()) return;
+                retryDue = true;
+                target.invalidate();
+            }
+        };
+        retryDecor = new WeakReference<>(decor);
+        retryRunnable = task;
+        long wait = Math.max(1L, Math.min(DECOR_SCAN_COOLDOWN_MS, delayMs));
+        if (!decor.postDelayed(task, wait)) {
+            retryRunnable = null;
+            retryDecor = new WeakReference<>(null);
+        }
+    }
+
+    private static void cancelRetry() {
+        Runnable task = retryRunnable;
+        View decor = retryDecor.get();
+        retryRunnable = null;
+        retryDecor = new WeakReference<>(null);
+        retryDue = false;
+        if (task != null && decor != null) {
+            decor.removeCallbacks(task);
         }
     }
 
@@ -78,26 +120,37 @@ public final class ReelCorners {
             try {
                 if (!wanted()) {
                     if (!rounded.isEmpty()) rounded.putBack();
+                    cancelRetry();
                     cachedHost = new WeakReference<>(null);
                     lastDecorScanAt = -DECOR_SCAN_COOLDOWN_MS;
                     RoundedViewWatcher.leave(activity, this);
                     return false;
                 }
-                if (!laidOut) {
+                if (!laidOut && !retryDue) {
                     rounded.followChildren();
                     return false;
                 }
+                retryDue = false;
                 int[] ids = resolveIds(activity);
                 if (ids[0] == 0) return false;
                 float radius = RADIUS_DP * activity.getResources().getDisplayMetrics().density;
                 ViewGroup host = cachedHost.get();
                 if (host != null && host.isAttachedToWindow() && host.isShown()) {
-                    if (walk(host, ids, radius, new int[]{MAX_VIEWS})) return false;
+                    if (walk(host, ids, radius, new int[]{MAX_VIEWS})) {
+                        cancelRetry();
+                        return false;
+                    }
                 }
+                View decor = activity.getWindow().getDecorView();
                 long now = SystemClock.uptimeMillis();
-                if (now - lastDecorScanAt < DECOR_SCAN_COOLDOWN_MS) return false;
+                long elapsed = now - lastDecorScanAt;
+                if (elapsed < DECOR_SCAN_COOLDOWN_MS) {
+                    scheduleRetry(decor, DECOR_SCAN_COOLDOWN_MS - elapsed);
+                    return false;
+                }
+                cancelRetry();
                 lastDecorScanAt = now;
-                walk(activity.getWindow().getDecorView(), ids, radius, new int[]{MAX_VIEWS});
+                walk(decor, ids, radius, new int[]{MAX_VIEWS});
             } catch (Throwable ignored) {
             }
             return false;
@@ -157,6 +210,7 @@ public final class ReelCorners {
     }
 
     static void resetForTests() {
+        cancelRetry();
         cachedIds = null;
         cachedHost = new WeakReference<>(null);
         lastDecorScanAt = -DECOR_SCAN_COOLDOWN_MS;

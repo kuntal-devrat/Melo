@@ -132,6 +132,34 @@ public class UploadQualityTest {
     }
 
     @Test
+    public void resolutionAndRenderWidthPreserveOriginalOnFallback() {
+        SharedPref.setBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY.key, true);
+        SharedPref.setStringPref(Settings.UPLOAD_VIDEO_RESOLUTION.key, "2160");
+
+        // Null encoder leaves Instagram's original width untouched.
+        UploadQuality.encoderForTests(null);
+        assertEquals(1080, UploadQuality.resolution(ShareType.STORY, 1080));
+        assertEquals(1080, UploadQuality.renderWidth(1080, 2160));
+
+        // Encoder rejecting 1440p does not ask Instagram's width step for 1440p.
+        UploadQuality.encoderForTests(UploadQualityTest::emulator);
+        assertEquals(1080, UploadQuality.resolution(ShareType.STORY, 1080));
+        assertEquals(1080, UploadQuality.renderWidth(1440, 2160));
+
+        // Encoder rejecting every candidate (including 1080p) falls back to the original width,
+        // without undoing source-size capping when width is smaller than original.
+        UploadQuality.encoderForTests(UploadQualityTest::fourK);
+        assertEquals(1440, UploadQuality.resolution(ShareType.STORY, 1080));
+        UploadQuality.encoderForTests((w, h, fps) -> false);
+        assertEquals(1080, UploadQuality.renderWidth(1440, 2160));
+
+        UploadQuality.encoderForTests(UploadQualityTest::fourK);
+        assertEquals(1440, UploadQuality.resolution(ShareType.STORY, 1080));
+        UploadQuality.encoderForTests(null);
+        assertEquals(720, UploadQuality.renderWidth(720, 720));
+    }
+
+    @Test
     public void frameRateAbove60ChecksEncoder() {
         SharedPref.setBooleanPref(Settings.INSTANTS_FULL_QUALITY.key, true);
         SharedPref.setStringPref(Settings.UPLOAD_FRAME_RATE.key, "120");
@@ -139,6 +167,17 @@ public class UploadQualityTest {
         assertEquals(120, UploadQuality.frameRate(ShareType.QUICKSNAP, 30));
 
         UploadQuality.encoderForTests(UploadQualityTest::emulator);
+        assertEquals(60, UploadQuality.frameRate(ShareType.QUICKSNAP, 30));
+
+        // Explicit upload dimension is checked directly instead of shared global state.
+        UploadQuality.encoderForTests((w, h, fps) -> w <= 1080 && fps <= 120);
+        assertEquals(120, UploadQuality.frameRate(ShareType.QUICKSNAP, 30, 1080, 1));
+        assertEquals(120, UploadQuality.frameRate(ShareType.QUICKSNAP, 30, 1920, 0));
+        assertEquals(60, UploadQuality.frameRate(ShareType.QUICKSNAP, 30, 2160, 1));
+        assertEquals(60, UploadQuality.frameRate(ShareType.QUICKSNAP, 30, 0, 1));
+
+        // Two-arg overload respects the configured resolution when no dimension is passed.
+        SharedPref.setStringPref(Settings.UPLOAD_VIDEO_RESOLUTION.key, "2160");
         assertEquals(60, UploadQuality.frameRate(ShareType.QUICKSNAP, 30));
     }
 

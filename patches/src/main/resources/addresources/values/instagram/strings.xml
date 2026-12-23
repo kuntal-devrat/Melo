@@ -992,7 +992,7 @@
     <string name="piko_upload_stories_full_quality">Upload stories at full quality</string>
     <string name="piko_upload_stories_full_quality_desc">Uses Instagram\'s high-quality upload path (1080p, 9 Mbps) for video stories. Starts off.</string>
     <string name="piko_upload_quality_applies_to">Upload quality applies to</string>
-    <string name="piko_upload_quality_applies_to_desc">Choose whether the quality boost covers stories only or all uploads (posts, reels, stories, Instants, and messages).</string>
+    <string name="piko_upload_quality_applies_to_desc">Choose whether the video quality boost covers stories only or all uploads (posts, reels, stories, Instants, and messages). Photo settings apply to photo uploads whenever either switch is on.</string>
     <string name="piko_upload_scope_stories">Stories only</string>
     <string name="piko_upload_scope_all">Stories, Instants, posts, reels &amp; DMs</string>
     <string name="piko_upload_video_bitrate">Video bitrate</string>
@@ -1002,12 +1002,12 @@
     <string name="piko_upload_frame_rate">Video frame rate</string>
     <string name="piko_upload_frame_rate_desc">Minimum upload frame rate (120 fps requires H.264 encoder support; falls back to 60 fps).</string>
     <string name="piko_upload_photo_quality">Photo JPEG quality</string>
-    <string name="piko_upload_photo_quality_desc">Minimum JPEG compression quality for uploaded photos.</string>
+    <string name="piko_upload_photo_quality_desc">Minimum JPEG compression quality for photo uploads whenever Stories or Instants full quality is on.</string>
     <string name="piko_upload_photo_size">Photo max size</string>
-    <string name="piko_upload_photo_size_desc">Allow Instagram\'s higher photo resolution tiers (up to 8192 px longest side).</string>
+    <string name="piko_upload_photo_size_desc">Allow Instagram\'s higher photo resolution tiers (up to 8192 px longest side) whenever Stories or Instants full quality is on.</string>
     <string name="piko_upload_instagram_default">Instagram\'s default</string>
     <string name="piko_instants_full_quality">Upload Instants at full quality</string>
-    <string name="piko_instants_full_quality_desc">Uses Instagram\'s high-quality upload path and the quality settings below for Instants. Starts off.</string>
+    <string name="piko_instants_full_quality_desc">Uses Instagram\'s high-quality upload path for Instants and enables the quality settings below. Starts off.</string>
     <string name="piko_instants_transcode_bitrate">Gallery video bitrate</string>
     <string name="piko_instants_transcode_bitrate_desc">Bitrate used when converting non-H.264 gallery videos for Instants.</string>
     <string name="piko_instants_transcode_frame_rate">Gallery video frame rate</string>
