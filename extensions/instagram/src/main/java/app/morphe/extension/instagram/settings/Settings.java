@@ -80,7 +80,9 @@ public class Settings {
     public static final BooleanSetting HIDE_STORY_FOLLOW_BUTTON = new BooleanSetting("hide_story_follow_button", false, NOT_REQUIRED);
     public static final BooleanSetting FIX_STORY_POSITION = new BooleanSetting("fix_story_position", true, NOT_REQUIRED);
     public static final BooleanSetting ROUNDED_STORY_CORNERS = new BooleanSetting("rounded_story_corners", false, NOT_REQUIRED);
+    public static final StringSetting ROUNDED_STORY_CORNER_RADIUS = new StringSetting("rounded_story_corner_radius", "16", NOT_REQUIRED);
     public static final BooleanSetting ROUNDED_REEL_CORNERS = new BooleanSetting("rounded_reel_corners", false, NOT_REQUIRED);
+    public static final StringSetting ROUNDED_REEL_CORNER_RADIUS = new StringSetting("rounded_reel_corner_radius", "16", NOT_REQUIRED);
     public static final StringSetting CUSTOMISE_STORY_TIMESTAMP = new StringSetting("customise_story_timestamp", "default", REQUIRED);
     public static final BooleanSetting UNLIMITED_REPLAYS = new BooleanSetting("unlimited_replays", false, REQUIRED);
     public static final BooleanSetting DISABLE_DISAPPEARING_MESSAGES_GESTURE = new BooleanSetting("disable_disappearing_messages_gesture", false, REQUIRED);
@@ -168,6 +170,7 @@ public class Settings {
     public static final StringSetting GLASS_SIDE_MARGIN = new StringSetting("liquid_glass_side_margin", "22", NOT_REQUIRED);
     public static final StringSetting GLASS_ROUNDNESS = new StringSetting("liquid_glass_roundness", "100", NOT_REQUIRED);
     public static final BooleanSetting ROUNDED_POST_CORNERS = new BooleanSetting("rounded_post_corners", false, NOT_REQUIRED);
+    public static final StringSetting ROUNDED_POST_CORNER_RADIUS = new StringSetting("rounded_post_corner_radius", "16", NOT_REQUIRED);
     public static final BooleanSetting CAROUSEL_PEEK = new BooleanSetting("carousel_peek", false, NOT_REQUIRED);
     public static final BooleanSetting DISABLE_TYPING_STATUS = new BooleanSetting("disable_typing_status", false, NOT_REQUIRED);
     public static final BooleanSetting HIDE_NOTES_TRAY = new BooleanSetting("hide_notes_tray", false, REQUIRED);

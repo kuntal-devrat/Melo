@@ -17,7 +17,25 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import app.morphe.extension.crimera.sharedPreference.SharedPref;
+import app.morphe.extension.instagram.settings.StringSetting;
+
 public final class RoundedFrames {
+    public static final int MIN_RADIUS_DP = 0;
+    public static final int MAX_RADIUS_DP = 48;
+    public static final float DEFAULT_RADIUS_DP = 16f;
+
+    public static float radiusDp(StringSetting setting) {
+        try {
+            String raw = SharedPref.getStringPref(setting);
+            if (raw == null || raw.trim().isEmpty()) return DEFAULT_RADIUS_DP;
+            float value = Float.parseFloat(raw.trim());
+            if (Float.isNaN(value) || Float.isInfinite(value)) return DEFAULT_RADIUS_DP;
+            return Math.max(MIN_RADIUS_DP, Math.min(MAX_RADIUS_DP, value));
+        } catch (Throwable ignored) {
+            return DEFAULT_RADIUS_DP;
+        }
+    }
     private static final class Kept {
         final ViewOutlineProvider provider;
         final boolean clipped;
@@ -130,6 +148,13 @@ public final class RoundedFrames {
         if (!aroundChildren) return;
         for (View view : new ArrayList<>(kept.keySet())) {
             if (view != null && view.isAttachedToWindow()) follow(view);
+        }
+    }
+
+    public void updateAll(float radiusDp) {
+        for (View view : new ArrayList<>(kept.keySet())) {
+            if (view == null || !view.isAttachedToWindow()) continue;
+            round(view, radiusDp * view.getResources().getDisplayMetrics().density);
         }
     }
 

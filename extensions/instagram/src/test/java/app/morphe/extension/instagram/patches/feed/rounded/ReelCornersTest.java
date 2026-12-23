@@ -162,4 +162,25 @@ public class ReelCornersTest {
         member.preDraw(activity, false);
         assertTrue(reel.getClipToOutline());
     }
+
+    @Test
+    public void radiusSettingClampsAndAppliesPerSurface() {
+        SharedPref.setStringPref(Settings.ROUNDED_POST_CORNER_RADIUS.key, "24");
+        SharedPref.setStringPref(Settings.ROUNDED_STORY_CORNER_RADIUS.key, "8");
+        SharedPref.setStringPref(Settings.ROUNDED_REEL_CORNER_RADIUS.key, "99");
+
+        assertEquals(24f, RoundedFrames.radiusDp(Settings.ROUNDED_POST_CORNER_RADIUS), 0.01f);
+        assertEquals(8f, RoundedFrames.radiusDp(Settings.ROUNDED_STORY_CORNER_RADIUS), 0.01f);
+        assertEquals(48f, RoundedFrames.radiusDp(Settings.ROUNDED_REEL_CORNER_RADIUS), 0.01f);
+
+        SharedPref.setStringPref(Settings.ROUNDED_REEL_CORNER_RADIUS.key, "-5");
+        assertEquals(0f, RoundedFrames.radiusDp(Settings.ROUNDED_REEL_CORNER_RADIUS), 0.01f);
+
+        SharedPref.setStringPref(Settings.ROUNDED_REEL_CORNER_RADIUS.key, "invalid");
+        assertEquals(16f, RoundedFrames.radiusDp(Settings.ROUNDED_REEL_CORNER_RADIUS), 0.01f);
+
+        SharedPref.setStringPref(Settings.ROUNDED_POST_CORNER_RADIUS.key, "16");
+        SharedPref.setStringPref(Settings.ROUNDED_STORY_CORNER_RADIUS.key, "16");
+        SharedPref.setStringPref(Settings.ROUNDED_REEL_CORNER_RADIUS.key, "16");
+    }
 }

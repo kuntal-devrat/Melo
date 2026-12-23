@@ -46,6 +46,18 @@ public final class ReelCorners {
         return Boolean.TRUE.equals(SharedPref.getBooleanPref(Settings.ROUNDED_REEL_CORNERS));
     }
 
+    static float radiusDp() {
+        return RoundedFrames.radiusDp(Settings.ROUNDED_REEL_CORNER_RADIUS);
+    }
+
+    public static void refreshRadius() {
+        try {
+            if (!wanted()) return;
+            rounded.updateAll(radiusDp());
+        } catch (Throwable ignored) {
+        }
+    }
+
     static boolean isEmpty() {
         return rounded.isEmpty();
     }
@@ -133,7 +145,7 @@ public final class ReelCorners {
                 retryDue = false;
                 int[] ids = resolveIds(activity);
                 if (ids[0] == 0) return false;
-                float radius = RADIUS_DP * activity.getResources().getDisplayMetrics().density;
+                float radius = radiusDp() * activity.getResources().getDisplayMetrics().density;
                 ViewGroup host = cachedHost.get();
                 if (host != null && host.isAttachedToWindow() && host.isShown()) {
                     if (walk(host, ids, radius, new int[]{MAX_VIEWS})) {

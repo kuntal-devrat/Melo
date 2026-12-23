@@ -26,6 +26,9 @@ import app.morphe.extension.instagram.patches.Links;
 import app.morphe.extension.instagram.patches.customise.font.FontStorage;
 import app.morphe.extension.instagram.patches.focusLock.FocusLock;
 import app.morphe.extension.instagram.patches.focusLock.FocusLockTargets;
+import app.morphe.extension.instagram.patches.feed.rounded.ReelCorners;
+import app.morphe.extension.instagram.patches.feed.rounded.RoundedCorners;
+import app.morphe.extension.instagram.patches.feed.rounded.StoryCorners;
 import app.morphe.extension.instagram.settings.SettingsStatus;
 import app.morphe.extension.instagram.settings.BooleanSetting;
 import app.morphe.extension.instagram.settings.Settings;
@@ -1322,6 +1325,17 @@ public class ScreenBuilder {
                             Settings.ROUNDED_POST_CORNERS
                     )
             );
+            addPreference(
+                    helper.availableWhen(
+                            new CornerRadiusPreference(
+                                    context,
+                                    str("piko_rounded_post_corner_radius"),
+                                    Settings.ROUNDED_POST_CORNER_RADIUS,
+                                    RoundedCorners::refreshRadius
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.ROUNDED_POST_CORNERS)
+                    )
+            );
         }
         if (SettingsStatus.carouselPeek) {
             addPreference(
@@ -1390,6 +1404,15 @@ public class ScreenBuilder {
                     str("piko_rounded_reel_corners"),
                     str("piko_rounded_reel_corners_desc"),
                     Settings.ROUNDED_REEL_CORNERS
+            ));
+            addPreference(helper.availableWhen(
+                    new CornerRadiusPreference(
+                            context,
+                            str("piko_rounded_reel_corner_radius"),
+                            Settings.ROUNDED_REEL_CORNER_RADIUS,
+                            ReelCorners::refreshRadius
+                    ),
+                    () -> SharedPref.getBooleanPref(Settings.ROUNDED_REEL_CORNERS)
             ));
         }
     }
@@ -1926,6 +1949,17 @@ public class ScreenBuilder {
                             str("piko_rounded_story_corners"),
                             str("piko_rounded_story_corners_desc"),
                             Settings.ROUNDED_STORY_CORNERS
+                    )
+            );
+            addPreference(
+                    helper.availableWhen(
+                            new CornerRadiusPreference(
+                                    context,
+                                    str("piko_rounded_story_corner_radius"),
+                                    Settings.ROUNDED_STORY_CORNER_RADIUS,
+                                    StoryCorners::refreshRadius
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.ROUNDED_STORY_CORNERS)
                     )
             );
         }

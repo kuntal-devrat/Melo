@@ -453,8 +453,11 @@ public class SettingsStatus {
         FLAGS.put(str("piko_hide_story_follow_button"),SettingsStatus.hideStoryFollowButton);
         FLAGS.put(str("piko_fix_story_position"),SettingsStatus.fixStoryPosition);
         FLAGS.put(str("piko_rounded_story_corners"),SettingsStatus.roundedStoryCorners);
+        FLAGS.put(str("piko_rounded_story_corner_radius"),SettingsStatus.roundedStoryCorners);
         FLAGS.put(str("piko_rounded_reel_corners"),SettingsStatus.roundedReelCorners);
+        FLAGS.put(str("piko_rounded_reel_corner_radius"),SettingsStatus.roundedReelCorners);
         FLAGS.put(str("piko_rounded_post_corners"),SettingsStatus.roundedPostCorners);
+        FLAGS.put(str("piko_rounded_post_corner_radius"),SettingsStatus.roundedPostCorners);
         FLAGS.put(str("piko_carousel_peek"),SettingsStatus.carouselPeek);
         FLAGS.put(str("piko_view_story_mentions"),SettingsStatus.viewStoryMentions);
         FLAGS.put(str("piko_follow_back_indicator"),SettingsStatus.followBackIndicator);
