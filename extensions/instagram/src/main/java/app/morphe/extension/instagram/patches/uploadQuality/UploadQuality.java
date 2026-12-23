@@ -122,7 +122,7 @@ public final class UploadQuality {
             int top = Math.max(width, Math.min(request.wanted, source)) & ~1;
             int[] widths = {top, STEP_TOP, WIDTH_1080};
             for (int candidate : widths) {
-                if (candidate > top || !phone.takes(candidate, portraitHeight(candidate), 0)) continue;
+                if (candidate <= fallback || candidate > top || !phone.takes(candidate, portraitHeight(candidate), 0)) continue;
                 return candidate;
             }
             return fallback;

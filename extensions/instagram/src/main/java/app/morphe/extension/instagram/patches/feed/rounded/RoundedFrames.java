@@ -153,7 +153,7 @@ public final class RoundedFrames {
 
     public void updateAll(float radiusDp) {
         for (View view : new ArrayList<>(kept.keySet())) {
-            if (view == null || !view.isAttachedToWindow()) continue;
+            if (view == null) continue;
             round(view, radiusDp * view.getResources().getDisplayMetrics().density);
         }
     }

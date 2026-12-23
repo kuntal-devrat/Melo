@@ -157,6 +157,11 @@ public class UploadQualityTest {
         assertEquals(1440, UploadQuality.resolution(ShareType.STORY, 1080));
         UploadQuality.encoderForTests(null);
         assertEquals(720, UploadQuality.renderWidth(720, 720));
+
+        // Never lower Instagram's own 1440 width to 1080 when the probe rejects 1440+.
+        UploadQuality.encoderForTests(UploadQualityTest::emulator);
+        assertEquals(1440, UploadQuality.resolution(ShareType.STORY, 1440));
+        assertEquals(1440, UploadQuality.renderWidth(1440, 2160));
     }
 
     @Test
