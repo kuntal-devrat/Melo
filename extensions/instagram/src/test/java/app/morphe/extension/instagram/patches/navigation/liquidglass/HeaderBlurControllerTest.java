@@ -182,6 +182,42 @@ public class HeaderBlurControllerTest {
         assertTrue(HeaderBlurController.hasVisibleChild(tray));
     }
 
+    @Test
+    public void recordingGuardPreventsReentrancyAndDetectsAncestors() {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create().start().resume();
+        Activity activity = controller.get();
+        FrameLayout parent = new FrameLayout(activity);
+        FrameLayout wrapper = new FrameLayout(activity);
+        View child = new View(activity);
+        View sibling = new View(activity);
+        wrapper.addView(child);
+        parent.addView(wrapper);
+        parent.addView(sibling);
+
+        assertFalse(HeaderBlurController.isRecording(parent));
+        assertTrue(HeaderBlurController.enterRecording(child));
+        try {
+            assertFalse(HeaderBlurController.enterRecording(child));
+            assertTrue(HeaderBlurController.isRecording(child));
+            assertTrue(HeaderBlurController.isRecording(wrapper));
+            assertTrue(HeaderBlurController.isRecording(parent));
+            assertFalse(HeaderBlurController.isRecording(sibling));
+        } finally {
+            HeaderBlurController.exitRecording(child);
+        }
+        assertFalse(HeaderBlurController.isRecording(parent));
+        assertTrue(HeaderBlurController.enterRecording(child));
+        HeaderBlurController.exitRecording(child);
+    }
+
+    @Test
+    public void isTabPagerMatchesViewPagerAndRecyclerView() throws Exception {
+        Method isTabPager = HeaderBlurController.class.getDeclaredMethod("isTabPager", android.view.ViewGroup.class);
+        isTabPager.setAccessible(true);
+        Activity activity = Robolectric.buildActivity(Activity.class).create().get();
+        assertFalse((Boolean) isTabPager.invoke(null, new FrameLayout(activity)));
+    }
+
     private static Object newTopShift(View container, View list) throws Exception {
         Class<?> cls = Class.forName(HeaderBlurController.class.getName() + "$TopShift");
         Constructor<?> ctor = cls.getDeclaredConstructor(View.class, View.class);
