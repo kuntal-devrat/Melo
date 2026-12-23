@@ -146,8 +146,12 @@ public class SettingsStatus {
     public static void roundedStoryCorners() {
         roundedStoryCorners = true;
     }
+    public static boolean uploadFullQuality = false;
+    public static void uploadFullQuality() {
+        uploadFullQuality = true;
+    }
     public static boolean storySection() {
-        return (customiseStoryTimestamp || viewStoryMentions || disableStoryFlipping || disableStorySwipeUpReply || loopStory || customiseStoryRingSize || hideStoryFollowButton || fixStoryPosition || roundedStoryCorners);
+        return (customiseStoryTimestamp || viewStoryMentions || disableStoryFlipping || disableStorySwipeUpReply || loopStory || customiseStoryRingSize || hideStoryFollowButton || fixStoryPosition || roundedStoryCorners || uploadFullQuality);
     }
 
     //Links section.
@@ -309,6 +313,10 @@ public class SettingsStatus {
     public static void roundedPostCorners() {
         roundedPostCorners = true;
     }
+    public static boolean roundedReelCorners = false;
+    public static void roundedReelCorners() {
+        roundedReelCorners = true;
+    }
     public static boolean carouselPeek = false;
     public static void carouselPeek() {
         carouselPeek = true;
@@ -445,6 +453,7 @@ public class SettingsStatus {
         FLAGS.put(str("piko_hide_story_follow_button"),SettingsStatus.hideStoryFollowButton);
         FLAGS.put(str("piko_fix_story_position"),SettingsStatus.fixStoryPosition);
         FLAGS.put(str("piko_rounded_story_corners"),SettingsStatus.roundedStoryCorners);
+        FLAGS.put(str("piko_rounded_reel_corners"),SettingsStatus.roundedReelCorners);
         FLAGS.put(str("piko_rounded_post_corners"),SettingsStatus.roundedPostCorners);
         FLAGS.put(str("piko_carousel_peek"),SettingsStatus.carouselPeek);
         FLAGS.put(str("piko_view_story_mentions"),SettingsStatus.viewStoryMentions);
@@ -485,10 +494,20 @@ public class SettingsStatus {
         FLAGS.put(str("piko_view_live_anonymously"),SettingsStatus.viewLiveAnonymously);
         FLAGS.put(str("piko_view_stories_anonymously"),SettingsStatus.viewStoriesAnonymously);
         FLAGS.put(str("piko_pause_reels_watch_history"), SettingsStatus.pauseReelsWatchHistory);
-        FLAGS.put(str("piko_instants_title"),SettingsStatus.instantsDownload || SettingsStatus.instantsGallery);
+        FLAGS.put(str("piko_instants_title"),SettingsStatus.instantsDownload || SettingsStatus.instantsGallery || SettingsStatus.uploadFullQuality);
         FLAGS.put(str("piko_instants_gallery_upload"), SettingsStatus.instantsGallery);
         FLAGS.put(str("piko_instants_confirm_before_send"), SettingsStatus.instantsGallery);
         FLAGS.put(str("piko_instants_allow_long_videos"), SettingsStatus.instantsGallery);
+        FLAGS.put(str("piko_instants_full_quality"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_instants_transcode_bitrate"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_instants_transcode_frame_rate"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_stories_full_quality"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_quality_applies_to"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_video_bitrate"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_video_resolution"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_frame_rate"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_photo_quality"), SettingsStatus.uploadFullQuality);
+        FLAGS.put(str("piko_upload_photo_size"), SettingsStatus.uploadFullQuality);
 
         FLAGS.put(str("piko_sanitize_share_links"),SettingsStatus.sanitizeShareLinks);
         FLAGS.put(str("piko_custom_sharing_domain"),SettingsStatus.customSharingDomain);

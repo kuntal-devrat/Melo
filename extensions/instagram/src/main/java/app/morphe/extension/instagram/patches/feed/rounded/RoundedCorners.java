@@ -48,21 +48,24 @@ public final class RoundedCorners {
     public static void made(Object holder) {
         try {
             boolean storyActive = StoryCorners.wanted() || !StoryCorners.isEmpty();
+            boolean reelActive = ReelCorners.wanted() || !ReelCorners.isEmpty();
             boolean peekActive = CarouselPeek.wanted() || !CarouselPeek.isEmpty();
             boolean postWanted = wanted();
-            if (!postWanted && !storyActive && !peekActive && kept.isEmpty()) return;
+            if (!postWanted && !storyActive && !reelActive && !peekActive && kept.isEmpty()) return;
 
             Object frame = RoundedTargets.frame(holder);
             if (!(frame instanceof View)) return;
             View view = (View) frame;
 
-            if (storyActive || peekActive) {
+            if (storyActive || reelActive || peekActive) {
                 if (storyActive) StoryCorners.register();
+                if (reelActive) ReelCorners.register();
                 if (peekActive) CarouselPeek.register();
                 RoundedViewWatcher.ensureRegistered();
                 Activity owner = RoundedViewWatcher.ownerOf(view);
                 if (owner != null) {
                     if (storyActive) StoryCorners.watch(owner);
+                    if (reelActive) ReelCorners.watch(owner);
                     if (peekActive) CarouselPeek.watch(owner);
                 }
             }
