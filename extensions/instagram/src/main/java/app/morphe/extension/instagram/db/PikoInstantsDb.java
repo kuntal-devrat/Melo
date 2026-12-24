@@ -468,6 +468,21 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
             takenAtMillis = cursor.getString(8);
             shortcode = cursor.getString(9);
         }
+
+        public SavedInstant(String mediaId, String username, String imageUrl, String videoUrl,
+                            String videoFlag, String capturedAtMillis, String userId,
+                            String expiresAtMillis, String takenAtMillis, String shortcode) {
+            this.mediaId = mediaId;
+            this.username = username;
+            this.imageUrl = imageUrl;
+            this.videoUrl = videoUrl;
+            this.videoFlag = videoFlag;
+            this.capturedAtMillis = capturedAtMillis;
+            this.userId = userId;
+            this.expiresAtMillis = expiresAtMillis;
+            this.takenAtMillis = takenAtMillis;
+            this.shortcode = shortcode;
+        }
     }
 
     /** Newest capture first, independent of the original posting time. */
