@@ -91,6 +91,7 @@ import app.morphe.extension.shared.ui.SelectionCheck;
  */
 public final class InstantsVaultActivity {
 
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final Map<Activity, Controller> controllers = new WeakHashMap<>();
     static final int COLUMNS = 3;
     private static final long SEARCH_DEBOUNCE_MS = 150L;
@@ -184,6 +185,28 @@ public final class InstantsVaultActivity {
             }
             return out;
         }
+
+        static int findAnchorPosition(List<VaultRow> nextRows, String anchorHeader,
+                                      Set<String> anchorIds, int fallbackIndex) {
+            if (nextRows == null || nextRows.isEmpty()) return 0;
+            if (anchorHeader != null) {
+                for (int i = 0; i < nextRows.size(); i++) {
+                    VaultRow row = nextRows.get(i);
+                    if (row.type == TYPE_HEADER && anchorHeader.equals(row.header)) return i;
+                }
+            }
+            if (anchorIds != null && !anchorIds.isEmpty()) {
+                for (int i = 0; i < nextRows.size(); i++) {
+                    VaultRow row = nextRows.get(i);
+                    if (row.type != TYPE_TILES) continue;
+                    for (int j = 0; j < row.count; j++) {
+                        SavedInstant cell = row.cells[j];
+                        if (cell != null && anchorIds.contains(cell.mediaId)) return i;
+                    }
+                }
+            }
+            return Math.max(0, Math.min(fallbackIndex, nextRows.size() - 1));
+        }
     }
 
     static List<SavedInstant> filterItems(List<SavedInstant> items, String normalizedQuery) {
@@ -202,7 +225,6 @@ public final class InstantsVaultActivity {
     private static final class Controller {
         private final Activity activity;
         private final Handler ui = new Handler(Looper.getMainLooper());
-        private final ExecutorService io = Executors.newSingleThreadExecutor();
         private final Set<String> selectedIds = new HashSet<>();
         /** Rows whose link came back dead, mapped to the failed URL so renewed rows aren't deleted. */
         private final Map<String, String> doomed = new HashMap<>();
@@ -427,7 +449,7 @@ public final class InstantsVaultActivity {
         }
 
         private void loadInitial() {
-            io.execute(() -> {
+            IO.execute(() -> {
                 PikoInstantsDb db = PikoInstantsDb.getInstance(activity);
                 db.purgeExpired();
                 db.deduplicate();
@@ -450,7 +472,6 @@ public final class InstantsVaultActivity {
             destroyed = true;
             ui.removeCallbacksAndMessages(null);
             if (content != null) content.removeOnLayoutChangeListener(contentLayoutListener);
-            io.shutdownNow();
             if (thumbs != null) {
                 thumbs.shutdown();
                 thumbs = null;
@@ -534,7 +555,33 @@ public final class InstantsVaultActivity {
             if (searchBar != null) searchBar.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
             if (items.isEmpty()) selectionMode = false;
 
+            int anchorIndex = -1;
+            int anchorOffset = 0;
+            String anchorHeader = null;
+            Set<String> anchorIds = null;
+            if (!resetScroll && listView.getVisibility() == View.VISIBLE
+                    && listView.getChildCount() > 0 && !rows.isEmpty()) {
+                anchorIndex = listView.getFirstVisiblePosition();
+                anchorOffset = listView.getChildAt(0).getTop();
+                if (anchorIndex >= 0 && anchorIndex < rows.size()) {
+                    VaultRow anchorRow = rows.get(anchorIndex);
+                    if (anchorRow.type == VaultRow.TYPE_HEADER) {
+                        anchorHeader = anchorRow.header;
+                    } else if (anchorRow.type == VaultRow.TYPE_TILES) {
+                        anchorIds = new HashSet<>();
+                        for (int i = 0; i < anchorRow.count; i++) {
+                            if (anchorRow.cells[i] != null && anchorRow.cells[i].mediaId != null) {
+                                anchorIds.add(anchorRow.cells[i].mediaId);
+                            }
+                        }
+                    }
+                }
+            }
+
             displayedItems = filterItems(items, filter);
+            Set<String> visibleIds = new HashSet<>();
+            for (SavedInstant instant : displayedItems) visibleIds.add(instant.mediaId);
+            selectedIds.retainAll(visibleIds);
             rows = VaultRow.buildRows(displayedItems, str("piko_someone"));
 
             if (displayedItems.isEmpty()) {
@@ -545,9 +592,16 @@ public final class InstantsVaultActivity {
                 emptyView.setVisibility(View.GONE);
                 noResultsView.setVisibility(View.GONE);
                 listView.setVisibility(View.VISIBLE);
-                if (resetScroll) listView.setSelectionFromTop(0, 0);
             }
             adapter.notifyDataSetChanged();
+            if (!displayedItems.isEmpty()) {
+                if (resetScroll) {
+                    listView.setSelectionFromTop(0, 0);
+                } else if (anchorIndex >= 0) {
+                    int nextPos = VaultRow.findAnchorPosition(rows, anchorHeader, anchorIds, anchorIndex);
+                    listView.setSelectionFromTop(nextPos, anchorOffset);
+                }
+            }
             updateSelectionUi(false);
         }
 
@@ -589,7 +643,7 @@ public final class InstantsVaultActivity {
             if (doomed.isEmpty() || isGone()) return;
             Map<String, String> batch = new HashMap<>(doomed);
             doomed.clear();
-            io.execute(() -> {
+            IO.execute(() -> {
                 PikoInstantsDb db = PikoInstantsDb.getInstance(activity);
                 Set<String> removed = new HashSet<>();
                 for (Map.Entry<String, String> entry : batch.entrySet()) {
@@ -938,7 +992,7 @@ public final class InstantsVaultActivity {
                         selectionMode = false;
                         selectedIds.clear();
                         refreshList(false);
-                        io.execute(() -> {
+                        IO.execute(() -> {
                             PikoInstantsDb db = PikoInstantsDb.getInstance(activity);
                             for (String id : ids) {
                                 db.delete(id);

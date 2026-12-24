@@ -82,4 +82,28 @@ public class InstantsVaultActivityTest {
         assertEquals(1000, InstantsVaultActivity.filterItems(items, "").size());
         assertTrue(InstantsVaultActivity.filterItems(items, "nonexistent").isEmpty());
     }
+
+    @Test
+    public void findAnchorPositionFollowsItemAcrossRegroupingAndFallsBack() {
+        List<SavedInstant> items = new ArrayList<>();
+        // First sender has 6 items -> header(0), row(1: a0,a1,a2), row(2: a3,a4,a5)
+        for (int i = 0; i < 6; i++) {
+            items.add(instant("a" + i, "u1", "alice", false));
+        }
+        List<VaultRow> afterRemoval = VaultRow.buildRows(items.subList(1, 6), "Someone");
+        // Removing a0 shifts a3 from row 2 into row 1; anchor containing a3 must resolve to row 1.
+        java.util.Set<String> anchorIds = new java.util.HashSet<>();
+        anchorIds.add("a3");
+        anchorIds.add("a4");
+        anchorIds.add("a5");
+        assertEquals(1, VaultRow.findAnchorPosition(afterRemoval, null, anchorIds, 2));
+
+        // Header anchor matches by sender name.
+        assertEquals(0, VaultRow.findAnchorPosition(afterRemoval, "alice", null, 2));
+
+        // Removed anchor falls back clamped to list bounds.
+        java.util.Set<String> gone = new java.util.HashSet<>();
+        gone.add("missing");
+        assertEquals(afterRemoval.size() - 1, VaultRow.findAnchorPosition(afterRemoval, null, gone, 99));
+    }
 }
