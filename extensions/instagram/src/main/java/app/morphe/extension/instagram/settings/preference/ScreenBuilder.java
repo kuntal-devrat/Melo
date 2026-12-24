@@ -26,6 +26,9 @@ import app.morphe.extension.instagram.patches.Links;
 import app.morphe.extension.instagram.patches.customise.font.FontStorage;
 import app.morphe.extension.instagram.patches.focusLock.FocusLock;
 import app.morphe.extension.instagram.patches.focusLock.FocusLockTargets;
+import app.morphe.extension.instagram.patches.feed.rounded.ReelCorners;
+import app.morphe.extension.instagram.patches.feed.rounded.RoundedCorners;
+import app.morphe.extension.instagram.patches.feed.rounded.StoryCorners;
 import app.morphe.extension.instagram.settings.SettingsStatus;
 import app.morphe.extension.instagram.settings.BooleanSetting;
 import app.morphe.extension.instagram.settings.Settings;
@@ -1322,6 +1325,17 @@ public class ScreenBuilder {
                             Settings.ROUNDED_POST_CORNERS
                     )
             );
+            addPreference(
+                    helper.availableWhen(
+                            new CornerRadiusPreference(
+                                    context,
+                                    str("piko_rounded_post_corner_radius"),
+                                    Settings.ROUNDED_POST_CORNER_RADIUS,
+                                    RoundedCorners::refreshRadius
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.ROUNDED_POST_CORNERS)
+                    )
+            );
         }
         if (SettingsStatus.carouselPeek) {
             addPreference(
@@ -1385,6 +1399,22 @@ public class ScreenBuilder {
                     Settings.REEL_NO_LONG_PRESS_MENU
             ));
         }
+        if (SettingsStatus.roundedReelCorners) {
+            addPreference(helper.switchPreference(
+                    str("piko_rounded_reel_corners"),
+                    str("piko_rounded_reel_corners_desc"),
+                    Settings.ROUNDED_REEL_CORNERS
+            ));
+            addPreference(helper.availableWhen(
+                    new CornerRadiusPreference(
+                            context,
+                            str("piko_rounded_reel_corner_radius"),
+                            Settings.ROUNDED_REEL_CORNER_RADIUS,
+                            ReelCorners::refreshRadius
+                    ),
+                    () -> SharedPref.getBooleanPref(Settings.ROUNDED_REEL_CORNERS)
+            ));
+        }
     }
 
     public void buildInstantsSection() {
@@ -1434,6 +1464,101 @@ public class ScreenBuilder {
                             () -> SharedPref.getBooleanPref(Settings.INSTANTS_GALLERY_UPLOAD)
                     )
             );
+        }
+        if (SettingsStatus.uploadFullQuality) {
+            PreferenceCategory category = addCategory(str("piko_category_upload_quality"));
+            addPreference(
+                    category,
+                    helper.switchPreference(
+                            str("piko_instants_full_quality"),
+                            str("piko_instants_full_quality_desc"),
+                            Settings.INSTANTS_FULL_QUALITY
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_video_bitrate"),
+                                    str("piko_upload_video_bitrate_desc"),
+                                    Settings.UPLOAD_VIDEO_BITRATE
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_video_resolution"),
+                                    str("piko_upload_video_resolution_desc"),
+                                    Settings.UPLOAD_VIDEO_RESOLUTION
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_frame_rate"),
+                                    str("piko_upload_frame_rate_desc"),
+                                    Settings.UPLOAD_FRAME_RATE
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_photo_quality"),
+                                    str("piko_upload_photo_quality_desc"),
+                                    Settings.UPLOAD_PHOTO_QUALITY
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_photo_size"),
+                                    str("piko_upload_photo_size_desc"),
+                                    Settings.UPLOAD_PHOTO_SIZE
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                    )
+            );
+            if (SettingsStatus.instantsGallery) {
+                addPreference(
+                        category,
+                        helper.availableWhen(
+                                helper.listPreference(
+                                        str("piko_instants_transcode_bitrate"),
+                                        str("piko_instants_transcode_bitrate_desc"),
+                                        Settings.INSTANTS_TRANSCODE_BITRATE
+                                ),
+                                () -> SharedPref.getBooleanPref(Settings.INSTANTS_GALLERY_UPLOAD)
+                        )
+                );
+                addPreference(
+                        category,
+                        helper.availableWhen(
+                                helper.listPreference(
+                                        str("piko_instants_transcode_frame_rate"),
+                                        str("piko_instants_transcode_frame_rate_desc"),
+                                        Settings.INSTANTS_TRANSCODE_FRAME_RATE
+                                ),
+                                () -> SharedPref.getBooleanPref(Settings.INSTANTS_GALLERY_UPLOAD)
+                        )
+                );
+            }
         }
     }
 
@@ -1826,6 +1951,99 @@ public class ScreenBuilder {
                             Settings.ROUNDED_STORY_CORNERS
                     )
             );
+            addPreference(
+                    helper.availableWhen(
+                            new CornerRadiusPreference(
+                                    context,
+                                    str("piko_rounded_story_corner_radius"),
+                                    Settings.ROUNDED_STORY_CORNER_RADIUS,
+                                    StoryCorners::refreshRadius
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.ROUNDED_STORY_CORNERS)
+                    )
+            );
+        }
+        if (SettingsStatus.uploadFullQuality) {
+            PreferenceCategory category = addCategory(str("piko_category_upload_quality"));
+            addPreference(
+                    category,
+                    helper.switchPreference(
+                            str("piko_upload_stories_full_quality"),
+                            str("piko_upload_stories_full_quality_desc"),
+                            Settings.UPLOAD_STORIES_AT_FULL_QUALITY
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_quality_applies_to"),
+                                    str("piko_upload_quality_applies_to_desc"),
+                                    Settings.UPLOAD_QUALITY_APPLIES_TO
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_video_bitrate"),
+                                    str("piko_upload_video_bitrate_desc"),
+                                    Settings.UPLOAD_VIDEO_BITRATE
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_video_resolution"),
+                                    str("piko_upload_video_resolution_desc"),
+                                    Settings.UPLOAD_VIDEO_RESOLUTION
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_frame_rate"),
+                                    str("piko_upload_frame_rate_desc"),
+                                    Settings.UPLOAD_FRAME_RATE
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_photo_quality"),
+                                    str("piko_upload_photo_quality_desc"),
+                                    Settings.UPLOAD_PHOTO_QUALITY
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                    )
+            );
+            addPreference(
+                    category,
+                    helper.availableWhen(
+                            helper.listPreference(
+                                    str("piko_upload_photo_size"),
+                                    str("piko_upload_photo_size_desc"),
+                                    Settings.UPLOAD_PHOTO_SIZE
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.UPLOAD_STORIES_AT_FULL_QUALITY)
+                                    || SharedPref.getBooleanPref(Settings.INSTANTS_FULL_QUALITY)
+                    )
+            );
         }
     }
 
@@ -1847,9 +2065,10 @@ public class ScreenBuilder {
                 || SettingsStatus.hideReelsCommentBar
                 || SettingsStatus.reelSeekBar
                 || SettingsStatus.findReelOrigin
-                || SettingsStatus.reelNoLongPressMenu;
+                || SettingsStatus.reelNoLongPressMenu
+                || SettingsStatus.roundedReelCorners;
         boolean story = SettingsStatus.storySection();
-        boolean instants = SettingsStatus.instantsDownload || SettingsStatus.instantsGallery;
+        boolean instants = SettingsStatus.instantsDownload || SettingsStatus.instantsGallery || SettingsStatus.uploadFullQuality;
         boolean links = SettingsStatus.linksSection();
         boolean download = SettingsStatus.downloadSection();
         boolean appearance = SettingsStatus.appearanceSection(context);

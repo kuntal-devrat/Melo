@@ -36,6 +36,18 @@ public final class StoryCorners {
         return Boolean.TRUE.equals(SharedPref.getBooleanPref(Settings.ROUNDED_STORY_CORNERS));
     }
 
+    static float radiusDp() {
+        return RoundedFrames.radiusDp(Settings.ROUNDED_STORY_CORNER_RADIUS);
+    }
+
+    public static void refreshRadius() {
+        try {
+            if (!wanted()) return;
+            rounded.updateAll(radiusDp());
+        } catch (Throwable ignored) {
+        }
+    }
+
     static boolean isEmpty() {
         return rounded.isEmpty();
     }
@@ -102,7 +114,7 @@ public final class StoryCorners {
         private boolean walk(View view, int id, int[] budget) {
             if (budget[0]-- <= 0 || view.getVisibility() == View.GONE) return false;
             if (view.getId() == id) {
-                rounded.round(view, RADIUS_DP * view.getResources().getDisplayMetrics().density);
+                rounded.round(view, radiusDp() * view.getResources().getDisplayMetrics().density);
                 cacheHost(view);
                 return true;
             }
