@@ -122,7 +122,7 @@ public class InstaUtils {
             try {
                 Route route = new Route(GET, endpoint);
                 HttpURLConnection connection = Requester.getConnectionFromRoute(host, route);
-                String response = Requester.parseString(connection);
+                String response = Requester.parseStringAndDisconnect(connection);
 
                 boolean fileWritten = PikoUtils.writeFile(outputFile, response.getBytes(), false);
 
