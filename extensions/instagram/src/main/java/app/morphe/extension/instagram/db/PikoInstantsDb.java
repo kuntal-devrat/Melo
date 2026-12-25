@@ -187,7 +187,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
     }
 
     /** Records an instant, ignoring duplicates by media id or canonical CDN asset. Best-effort. */
-    public void insertOrIgnore(String mediaId, String username, String userId, String imageUrl,
+    public synchronized void insertOrIgnore(String mediaId, String username, String userId, String imageUrl,
                                String videoUrl, boolean isVideo, Long takenAtMillis, String shortcode) {
         if (mediaId == null || mediaId.isEmpty()) return;
         try {
@@ -298,7 +298,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
     }
 
     /** Backfills dedup keys and removes duplicate rows sharing the same CDN asset. */
-    public int deduplicate() {
+    public synchronized int deduplicate() {
         try {
             SQLiteDatabase db = getWritableDatabase();
             ensureDedupKeyColumn(db, false);
@@ -313,6 +313,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
         int removed = 0;
         long now = System.currentTimeMillis();
         java.util.Map<String, Keeper> keepers = new java.util.HashMap<>();
+        db.beginTransaction();
         try (Cursor c = db.query(
                 TABLE,
                 new String[]{COL_ID, COL_USERNAME, COL_USERID, COL_IMAGE_URL, COL_VIDEO_URL,
@@ -402,8 +403,15 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
                 }
                 removed++;
             }
+            db.setTransactionSuccessful();
         } catch (Throwable t) {
             Logger.printException(() -> "PikoInstantsDb.backfillAndDeduplicate failed", t);
+        } finally {
+            try {
+                db.endTransaction();
+            } catch (Throwable t) {
+                Logger.printException(() -> "PikoInstantsDb.backfillAndDeduplicate endTransaction failed", t);
+            }
         }
         return removed;
     }
@@ -468,6 +476,21 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
             takenAtMillis = cursor.getString(8);
             shortcode = cursor.getString(9);
         }
+
+        public SavedInstant(String mediaId, String username, String imageUrl, String videoUrl,
+                            String videoFlag, String capturedAtMillis, String userId,
+                            String expiresAtMillis, String takenAtMillis, String shortcode) {
+            this.mediaId = mediaId;
+            this.username = username;
+            this.imageUrl = imageUrl;
+            this.videoUrl = videoUrl;
+            this.videoFlag = videoFlag;
+            this.capturedAtMillis = capturedAtMillis;
+            this.userId = userId;
+            this.expiresAtMillis = expiresAtMillis;
+            this.takenAtMillis = takenAtMillis;
+            this.shortcode = shortcode;
+        }
     }
 
     /** Newest capture first, independent of the original posting time. */
@@ -488,7 +511,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
     }
 
     /** Only rows with a known expiry can be purged without checking the CDN. */
-    public int purgeExpired() {
+    public synchronized int purgeExpired() {
         try {
             return getWritableDatabase().delete(
                     TABLE,
@@ -500,7 +523,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
         }
     }
 
-    public void delete(String mediaId) {
+    public synchronized void delete(String mediaId) {
         try {
             getWritableDatabase().delete(TABLE, COL_ID + "=?", new String[]{mediaId});
         } catch (Throwable t) {
@@ -509,7 +532,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
     }
 
     /** Deletes only if the row still points at the failed URL (avoids deleting in-place renewals). */
-    public boolean deleteIfThumbUrlMatches(String mediaId, String failedUrl) {
+    public synchronized boolean deleteIfThumbUrlMatches(String mediaId, String failedUrl) {
         if (mediaId == null || mediaId.isEmpty()) return false;
         if (failedUrl == null || failedUrl.isEmpty()) {
             delete(mediaId);
@@ -539,7 +562,7 @@ public class PikoInstantsDb extends SQLiteOpenHelper {
         }
     }
 
-    public void clearAll() {
+    public synchronized void clearAll() {
         try {
             getWritableDatabase().delete(TABLE, null, null);
         } catch (Throwable t) {
