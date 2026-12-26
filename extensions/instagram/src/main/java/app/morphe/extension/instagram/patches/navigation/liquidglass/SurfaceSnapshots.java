@@ -59,6 +59,11 @@ final class SurfaceSnapshots {
     private static long pausedUntil;
     /** How long to wait before trying again to copy a surface that had nothing to copy. */
     private static final long RETRY_MS = 3000;
+    /** Copies older than this are stale (the video moved on) and are not drawn. */
+    private static final long MAX_COPY_AGE_MS = 150;
+    /** Minimum gap between copy requests for one surface: copies landing mid-frame at
+     *  unbounded rate tear against the live video under the glass. */
+    private static final long MIN_COPY_INTERVAL_MS = 33;
 
     private static final class Entry {
         final WeakReference<SurfaceView> view;
@@ -68,6 +73,18 @@ final class SurfaceSnapshots {
         /** When copying may be tried again after a failure; logged once per surface. */
         long retryAt;
         boolean failureLogged;
+        /** Surface bounds (parent coords) when {@link #shown} was captured; a moved surface
+         *  (reel swipe/scroll) makes the copy stale, and drawing it at the new position
+         *  double-images against the live video. */
+        final RectF capturedBounds = new RectF();
+        /** Where {@link #shown} is drawn (parent coords): the cropped strip behind the bar. */
+        final RectF drawBounds = new RectF();
+        /** Uptime when {@link #shown} finished copying; old copies are dropped, not drawn. */
+        long capturedAt;
+        /** Uptime of the last copy request, for throttling. */
+        long lastRequestAt;
+        /** Bounds the in-flight copy was requested at. */
+        final RectF requestedBounds = new RectF();
 
         Entry(SurfaceView view) {
             this.view = new WeakReference<>(view);
@@ -106,8 +123,14 @@ final class SurfaceSnapshots {
             SurfaceView view = entry.view.get();
             if (!usable(view) || !visibleBounds(view)) continue;
             if (!RectF.intersects(clip, region)) continue;
+            // The surface moved since the copy was taken (reel swipe, scroll): the copy no
+            // longer lines up with the live video, so drop it instead of double-imaging.
+            if (entry.shown != null && !bounds.equals(entry.capturedBounds)) {
+                entry.shown = null;
+            }
             if (now < entry.retryAt) continue;
-            request(entry, view);
+            if (now - entry.lastRequestAt < MIN_COPY_INTERVAL_MS) continue;
+            request(entry, view, region);
         }
     }
 
@@ -138,8 +161,11 @@ final class SurfaceSnapshots {
             ((ViewGroup) bar.getParent()).getLocationInWindow(parentLocation);
             for (Entry entry : entries) {
                 SurfaceView view = entry.view.get();
-                // A copy fills the hole itself; leave only uncopied videos open.
-                if (entry.shown != null || !usable(view) || !visibleBounds(view)) continue;
+                // A copy fills the hole itself; leave only uncopied videos open. A copy from
+                // before the surface moved does not count: the live video shows through
+                // until a fresh copy lands, instead of a misaligned stale frame.
+                if (!usable(view) || !visibleBounds(view)) continue;
+                if (entry.shown != null && bounds.equals(entry.capturedBounds)) continue;
                 canvas.clipOutRect(clip);
             }
         }
@@ -154,12 +180,15 @@ final class SurfaceSnapshots {
     void draw(Canvas canvas) {
         if (entries.isEmpty() || !(bar.getParent() instanceof ViewGroup)) return;
         ((ViewGroup) bar.getParent()).getLocationInWindow(parentLocation);
+        long now = SystemClock.uptimeMillis();
         for (Entry entry : entries) {
             SurfaceView view = entry.view.get();
             if (entry.shown == null || !usable(view) || !visibleBounds(view)) continue;
+            if (!bounds.equals(entry.capturedBounds)) continue;
+            if (now - entry.capturedAt > MAX_COPY_AGE_MS) continue;
             int save = canvas.save();
             canvas.clipRect(clip);
-            canvas.drawBitmap(entry.shown, null, bounds, paint);
+            canvas.drawBitmap(entry.shown, null, entry.drawBounds, paint);
             canvas.restoreToCount(save);
         }
     }
@@ -184,18 +213,32 @@ final class SurfaceSnapshots {
         return !clip.isEmpty();
     }
 
-    private void request(Entry entry, SurfaceView view) {
+    private void request(Entry entry, SurfaceView view, RectF region) {
         if (entry.inFlight) return;
-        int w = Math.max(1, view.getWidth() / DOWNSCALE);
-        int h = Math.max(1, view.getHeight() / DOWNSCALE);
+        // Copy only the strip of the surface behind the bar (plus margin for the blur),
+        // not the whole reel: less GPU work per copy, and the copy lines up with the
+        // region the glass actually samples.
+        Rect src = new Rect();
+        float margin = region.height();
+        src.left = Math.max(0, (int) (region.left - margin - bounds.left));
+        src.top = Math.max(0, (int) (region.top - margin - bounds.top));
+        src.right = Math.min(view.getWidth(), (int) (region.right + margin - bounds.left));
+        src.bottom = Math.min(view.getHeight(), (int) (region.bottom + margin - bounds.top));
+        if (src.isEmpty()) return;
+        int w = Math.max(1, src.width() / DOWNSCALE);
+        int h = Math.max(1, src.height() / DOWNSCALE);
         if (entry.spare == null || entry.spare.getWidth() != w || entry.spare.getHeight() != h) {
             entry.spare = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         }
         Bitmap target = entry.spare;
         entry.inFlight = true;
+        entry.lastRequestAt = SystemClock.uptimeMillis();
+        entry.requestedBounds.set(bounds);
+        final RectF copyBounds = new RectF(
+                bounds.left + src.left, bounds.top + src.top,
+                bounds.left + src.right, bounds.top + src.bottom);
         try {
-            // The whole surface, scaled into the small bitmap; drawn back over the view's bounds.
-            PixelCopy.request(view, target, result -> {
+            PixelCopy.request(view, src, target, result -> {
                 entry.inFlight = false;
                 if (result != PixelCopy.SUCCESS) {
                     // Nothing to copy (the player draws into a layer of its own): the live video
@@ -212,6 +255,9 @@ final class SurfaceSnapshots {
                 Bitmap previous = entry.shown;
                 entry.shown = target;
                 entry.spare = previous;
+                entry.capturedBounds.set(entry.requestedBounds);
+                entry.drawBounds.set(copyBounds);
+                entry.capturedAt = SystemClock.uptimeMillis();
             }, handler);
         } catch (RuntimeException e) {
             // A surface torn down between the check and the copy.
