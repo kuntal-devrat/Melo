@@ -64,6 +64,8 @@ final class SurfaceSnapshots {
     /** Minimum gap between copy requests for one surface: copies landing mid-frame at
      *  unbounded rate tear against the live video under the glass. */
     private static final long MIN_COPY_INTERVAL_MS = 33;
+    /** After a surface stops moving, wait this long before copying it again. */
+    private static final long SETTLE_MS = 80;
 
     private static final class Entry {
         final WeakReference<SurfaceView> view;
@@ -85,6 +87,11 @@ final class SurfaceSnapshots {
         long lastRequestAt;
         /** Bounds the in-flight copy was requested at. */
         final RectF requestedBounds = new RectF();
+        /** Bounds at the last update; changing bounds mean the surface is moving
+         *  (reel swipe in either direction, sheet drag), when copies only tear. */
+        final RectF lastBounds = new RectF();
+        /** No copies are drawn or requested before this while the surface settles. */
+        long settleUntil;
 
         Entry(SurfaceView view) {
             this.view = new WeakReference<>(view);
@@ -128,6 +135,14 @@ final class SurfaceSnapshots {
             if (entry.shown != null && !bounds.equals(entry.capturedBounds)) {
                 entry.shown = null;
             }
+            // Still moving (bounds changed since last frame): copies taken now land
+            // misaligned. Wait for it to settle; live video shows through meanwhile.
+            if (!bounds.equals(entry.lastBounds)) {
+                entry.lastBounds.set(bounds);
+                entry.settleUntil = now + SETTLE_MS;
+                entry.shown = null;
+            }
+            if (now < entry.settleUntil) continue;
             if (now < entry.retryAt) continue;
             if (now - entry.lastRequestAt < MIN_COPY_INTERVAL_MS) continue;
             request(entry, view, region);
@@ -142,9 +157,12 @@ final class SurfaceSnapshots {
     boolean copying(RectF region) {
         if (entries.isEmpty() || !(bar.getParent() instanceof ViewGroup)) return false;
         ((ViewGroup) bar.getParent()).getLocationInWindow(parentLocation);
+        long now = SystemClock.uptimeMillis();
         for (Entry entry : entries) {
             SurfaceView view = entry.view.get();
             if (entry.shown == null || !usable(view) || !visibleBounds(view)) continue;
+            if (!bounds.equals(entry.capturedBounds)) continue;
+            if (now - entry.capturedAt > MAX_COPY_AGE_MS) continue;
             if (RectF.intersects(clip, region)) return true;
         }
         return false;
@@ -181,7 +199,8 @@ final class SurfaceSnapshots {
         if (entries.isEmpty() || !(bar.getParent() instanceof ViewGroup)) return;
         ((ViewGroup) bar.getParent()).getLocationInWindow(parentLocation);
         long now = SystemClock.uptimeMillis();
-        for (Entry entry : entries) {
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            Entry entry = entries.get(i);
             SurfaceView view = entry.view.get();
             if (entry.shown == null || !usable(view) || !visibleBounds(view)) continue;
             if (!bounds.equals(entry.capturedBounds)) continue;
@@ -190,6 +209,7 @@ final class SurfaceSnapshots {
             canvas.clipRect(clip);
             canvas.drawBitmap(entry.shown, null, entry.drawBounds, paint);
             canvas.restoreToCount(save);
+            break;
         }
     }
 
