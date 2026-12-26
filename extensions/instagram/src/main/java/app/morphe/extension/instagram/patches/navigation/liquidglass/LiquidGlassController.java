@@ -843,11 +843,11 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
     }
 
     /**
-     * Reels keeps its native insets and stops cleanly above the tab bar so overlays, playback
-     * controls, swiping, and comments stay untouched. Everywhere else content scrolls beneath the glass.
+     * Content scrolls beneath the glass everywhere, Reels included, like iOS: the reel runs
+     * behind the floating tab bar instead of stopping above it on a black band.
      */
     private boolean contentBehindBar() {
-        return extendContent && !isReelsSelected();
+        return extendContent;
     }
 
     /** False while Instagram hides the bar (gone, collapsed or slid off screen). */
