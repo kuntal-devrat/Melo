@@ -596,9 +596,9 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
             bottomBlur.setLayoutParams(lp);
         }
         bottomBlur.setDark(dark);
-        // Keep edge blur off on Reels so Reels retains stock insets and native controls.
+        // Edge blur on Reels too: iOS scroll edge effect where the reel runs behind the bar.
         setShown(bottomBlur,
-                barShown && !style.solid && !style.demoVideoHole && !reelsSelected
+                barShown && !style.solid && !style.demoVideoHole
                         && LiquidGlassNavBar.bottomBlur(),
                 live);
     }
@@ -903,7 +903,13 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
      * navigation bar again, or the reel's comment box ends up under the gesture pill.
      */
     private int contentMarginTarget() {
-        return !isBarShown() ? 0 : contentBehindBar() ? -bottomInset : appliedHeight;
+        if (!isBarShown()) return 0;
+        if (!contentBehindBar()) return appliedHeight;
+        // Reels: extend only half the bar height. The video runs behind the pill, but the
+        // bottom-anchored caption/action overlays lift clear of the pill instead of sliding
+        // under it (full extension moved them down by the whole bar height).
+        if (isReelsSelected()) return appliedHeight / 2 - bottomInset;
+        return -bottomInset;
     }
 
     /**
