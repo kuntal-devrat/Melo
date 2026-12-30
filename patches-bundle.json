@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-29T21:28:41",
-  "description": "Meloneko v0.2.1-dev.1 (Pre-release) for Instagram 459.1.0.56.68 (Morphe Patcher 2.8.2)\n\n#### New Features\n- feat(Instagram): add thicker story progress bar patch (`2740a4c`)\n\n#### Bug Fixes\n- fix(Instagram): avoid duplicate ViewTreeObserver listeners in LiquidGlassController (`de34728`)\n- fix(Instagram): avoid counting legitimate Reach resizes in blurLp backoff (`c4326db`)\n- fix(Instagram): make HeaderBlurController TopShift and blurLp backoff sticky (`807f99a`)\n- fix(ci): allow release-please to create GitHub release for publish trigger (`b9895e6`)\n- fix(Instagram): optimize story progress watcher (`38210e2`)\n- fix(liquidglass): report TopShift rollback and hold pendingKeep weakly (`f4a8e80`)\n- fix(liquidglass): stop TopShift revert loop freezing Search tab (#26) (`3f301f0`)\n- fix(Instagram): restore story progress bar view state when disabled (`d00c2dd`)\n\n#### Improvements\n- chore: roll dev release versioning to v0.2.1-dev.1 (`b78fc5f`)\n- ci: add Google release-please pipeline with Morphe changelog sections (`a690e75`)\n- docs: update README and add v0.2.0 changelog in Morphe format (`9b66572`)",
-  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.2.1-dev.1/patches-0.2.1-dev.1.mpp",
+  "created_at": "2026-12-30T23:33:56",
+  "description": "Meloneko v0.2.1-dev.2 (Pre-release) for Instagram 459.1.0.56.68 (Morphe Patcher 2.8.2)\n\n#### New Features\n- feat(Instagram): add compatible H.264 MP4 download & conversion, rename bundle to Meloneko, update README (`ad9b848`)\n\n#### Bug Fixes\n- fix(download): scope VideoConverter guards to the current source (`1908763`)\n- fix(download): import java.io.File in DownloadRequest (`4294f96`)\n- fix(download): preserve HDR track URL, sweep stale cache, guard Opus, honor conflict policy (`4842ae9`)\n- fix(build): update piko-patches-library Maven URL to piko-org (`5f71f39`)\n\n#### Improvements\n- refactor(download): reuse MediaDownloader for H.264 conversion and fix CodeRabbit review findings (`e483d61`)",
+  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.2.1-dev.2/patches-0.2.1-dev.2.mpp",
   "signature_download_url": "",
-  "version": "0.2.1-dev.1"
+  "version": "0.2.1-dev.2"
 }
