@@ -12,6 +12,7 @@ import java.util.Set;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.instagram.entity.ProfileInfo;
+import app.morphe.extension.instagram.settings.SettingsScreenRow;
 import app.morphe.extension.instagram.utils.Pref;
 import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.constants.Constants;
@@ -41,7 +42,8 @@ public class UserProfileButton {
             ProfileInfo profileInfo = new ProfileInfo(object);
             Boolean isSelfProfile = profileInfo.isSelfProfile();
 
-            boolean showSettings = !isSettingsInActionBar && isSelfProfile;
+            boolean showSettings = !isSettingsInActionBar && isSelfProfile
+                    && !SettingsScreenRow.isHiddenOnProfile();
             boolean showProfileOptions = !userProfileABPref.contains(Constants.AB_PROFILE_INFO_ICON)
                     && Pref.isMoreOptionsOnProfilePatched();
 

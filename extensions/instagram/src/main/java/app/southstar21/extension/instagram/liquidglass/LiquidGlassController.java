@@ -55,6 +55,8 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
     private final float density;
     /** Progressive blur behind the pill. Null if it can't be added. */
     private EdgeBlurView bottomBlur;
+    /** Painted behind a floating bar where the page ends above it (see {@link #enforceBacking}). */
+    private View backing;
     /** Progressive blur under the Home and Explore headers. Null when switched off or in a preview. */
     private HeaderBlurController headerBlur;
     /**
@@ -167,6 +169,12 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
             bottomBlur.setSnapshots(snapshots);
             parent.addView(bottomBlur, parent.indexOfChild(bar),
                     new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, android.view.Gravity.BOTTOM));
+            if (!preview) {
+                backing = new View(bar.getContext());
+                backing.setVisibility(View.GONE);
+                parent.addView(backing, parent.indexOfChild(bottomBlur),
+                        new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, android.view.Gravity.BOTTOM));
+            }
         }
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
@@ -606,7 +614,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         long state = barIndex;
         for (int i = 0; i < barIndex; i++) {
             View child = parent.getChildAt(i);
-            if (child == shadow || child instanceof EdgeBlurView) continue;
+            if (child == shadow || child == backing || child instanceof EdgeBlurView) continue;
             if (child.isDirty()) dirty = true;
             state = state * 31 + System.identityHashCode(child);
             state = state * 31 + child.getVisibility();
@@ -673,8 +681,43 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         lens.applyScrollHide();
         enforceContentMargins();
         enforceReelBehindNavigation();
+        enforceBacking();
         enforceEdgeBlurs(live);
         enforceFloating();
+    }
+
+    /**
+     * A page that ends above the bar (Reels under the solid bar) leaves the strip around the
+     * floating pill to nobody. Where nothing above the bar's container has a background either,
+     * those pixels keep whatever the graphics memory held, and on some phones the strip flickered
+     * with pieces of other frames (#168). Paint it there, in the page's own black or white.
+     */
+    private void enforceBacking() {
+        if (backing == null) return;
+        ViewGroup parent = (ViewGroup) bar.getParent();
+        boolean shown = isBarShown() && contentMarginTarget() > 0 && !paintedBehind(parent);
+        int visibility = shown ? View.VISIBLE : View.GONE;
+        if (backing.getVisibility() != visibility) backing.setVisibility(visibility);
+        if (!shown) return;
+        int color = isReelsSelected() || themeDark() ? Color.BLACK : Color.WHITE;
+        Drawable bg = backing.getBackground();
+        if (!(bg instanceof ColorDrawable) || ((ColorDrawable) bg).getColor() != color) backing.setBackgroundColor(color);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) backing.getLayoutParams();
+        int height = contentMarginTarget() + bottomInset;
+        if (lp.height == height && lp.bottomMargin == -bottomInset) return;
+        lp.height = height;
+        lp.bottomMargin = -bottomInset;
+        backing.setLayoutParams(lp);
+        relaidOut = true;
+    }
+
+    /** Whether {@code view} or something it is in fills its place with a solid background. */
+    private static boolean paintedBehind(View view) {
+        for (Object v = view; v instanceof View; v = ((View) v).getParent()) {
+            Drawable bg = ((View) v).getBackground();
+            if (bg != null && bg.getOpacity() == android.graphics.PixelFormat.OPAQUE) return true;
+        }
+        return false;
     }
 
     /** Keeps what Instagram pins to a page's bottom corner clear of the resting pill bar. */
@@ -1180,7 +1223,7 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         int barIndex = parent.indexOfChild(bar);
         for (int i = 0; i < barIndex; i++) {
             View child = parent.getChildAt(i);
-            if (child == shadow || child instanceof EdgeBlurView) continue;
+            if (child == shadow || child == backing || child instanceof EdgeBlurView) continue;
             if (!(child.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) continue;
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
             // Only take over the tab bar margin, leave other margins Instagram may set alone.

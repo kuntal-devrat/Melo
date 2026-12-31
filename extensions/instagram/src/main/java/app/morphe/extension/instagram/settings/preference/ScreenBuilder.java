@@ -1125,6 +1125,13 @@ public class ScreenBuilder {
                     )
             );
         }
+        addPreference(
+                helper.switchPreference(
+                        str("piko_show_settings_screen_row"),
+                        str("piko_show_settings_screen_row_desc"),
+                        Settings.SHOW_SETTINGS_SCREEN_ROW
+                )
+        );
     }
 
     private void buildProfileSection() {

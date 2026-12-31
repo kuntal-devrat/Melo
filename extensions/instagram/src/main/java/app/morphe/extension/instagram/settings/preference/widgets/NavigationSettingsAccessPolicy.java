@@ -9,6 +9,7 @@ package app.morphe.extension.instagram.settings.preference.widgets;
 import app.morphe.extension.instagram.constants.Constants;
 import app.morphe.extension.instagram.patches.navigation.NavigationBarPatch;
 import app.morphe.extension.instagram.patches.navigation.NavigationBarPatch.Tab;
+import app.morphe.extension.instagram.settings.SettingsScreenRow;
 import app.morphe.extension.instagram.utils.Pref;
 
 import java.util.Collections;
@@ -44,7 +45,8 @@ final class NavigationSettingsAccessPolicy {
         return (visible.contains(Tab.HOME)
                 && actionBarsWithSettings.contains(ActionBar.MAIN_FEED))
                 || (visible.contains(Tab.PROFILE)
-                && (actionBarsWithSettings.contains(ActionBar.PROFILE)
+                && (SettingsScreenRow.isHiddenOnProfile()
+                || actionBarsWithSettings.contains(ActionBar.PROFILE)
                 || !anyActionBarHasSettings))
                 || (visible.contains(Tab.MESSAGES)
                 && (actionBarsWithSettings.contains(ActionBar.INBOX)
