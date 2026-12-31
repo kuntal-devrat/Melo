@@ -13,7 +13,6 @@ import app.morphe.extension.instagram.patches.dm.HiddenChats;
 import app.morphe.extension.instagram.patches.navigation.GlassNavigationBar;
 import app.morphe.extension.instagram.patches.story.StoryViewerUiRefresh;
 import app.morphe.extension.instagram.patches.navigation.NavigationBarPatch;
-import app.morphe.extension.instagram.settings.SettingsScreenRow;
 import app.morphe.extension.instagram.theme.MaterialYouTheme;
 import java.util.TreeMap;
 import static app.morphe.extension.instagram.utils.IgStr.str;
@@ -335,7 +334,7 @@ public class SettingsStatus {
     public static void moreOptionsOnProfile() { moreOptionsOnProfile = true; }
     public static boolean appearanceSection(Context context) {
         return changeLikeAnimation || removeEmptyBottomSpace || glassNavigationBar || fontSection()
-                || SettingsScreenRow.isHooked() || addSettings
+                || addSettings
                 || MaterialYouTheme.isAmoledAvailable() || MaterialYouTheme.isMaterialYouAvailable()
                 || canChangeAppIcon(context);
     }

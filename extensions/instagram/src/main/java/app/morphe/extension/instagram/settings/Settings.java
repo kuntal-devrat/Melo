@@ -135,7 +135,6 @@ public class Settings {
     public static final StringSetting FOCUS_LOCK_UNLOCK_REQUESTED_AT = new StringSetting("focus_lock_unlock_requested_at", "0", NOT_REQUIRED);
     public static final BooleanSetting REMOVE_EMPTY_BOTTOM_SPACE = new BooleanSetting("remove_empty_bottom_space", true, REQUIRED);
     public static final BooleanSetting GLASS_NAVIGATION_BAR = new BooleanSetting("glass_navigation_bar", false, REQUIRED);
-    public static final BooleanSetting SHOW_SETTINGS_SCREEN_ROW = new BooleanSetting("show_settings_screen_row", false, NOT_REQUIRED);
     public static final BooleanSetting HIDE_SETTINGS_FROM_PROFILE = new BooleanSetting("hide_settings_from_profile", false, NOT_REQUIRED);
     public static final BooleanSetting GLASS_SOLID = new BooleanSetting("liquid_glass_solid", false, NOT_REQUIRED);
     public static final BooleanSetting GLASS_SOUTHSTAR21_STYLE = new BooleanSetting("liquid_glass_southstar21_style", false, NOT_REQUIRED);

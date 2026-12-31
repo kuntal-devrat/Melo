@@ -6,10 +6,11 @@
 
 package app.morphe.extension.instagram.settings.preference.widgets;
 
+import app.morphe.extension.crimera.sharedPreference.SharedPref;
 import app.morphe.extension.instagram.constants.Constants;
 import app.morphe.extension.instagram.patches.navigation.NavigationBarPatch;
 import app.morphe.extension.instagram.patches.navigation.NavigationBarPatch.Tab;
-import app.morphe.extension.instagram.settings.SettingsScreenRow;
+import app.morphe.extension.instagram.settings.Settings;
 import app.morphe.extension.instagram.utils.Pref;
 
 import java.util.Collections;
@@ -31,20 +32,7 @@ public final class NavigationSettingsAccessPolicy {
         return hasDirectAccess(
                 requestedVisible,
                 actionBarsWithSettings(),
-                SettingsScreenRow.isRowActive(),
-                SettingsScreenRow.isHiddenOnProfile()
-        );
-    }
-
-    public static boolean hasDirectAccessAfterSettingsRowChange(
-            Set<Tab> requestedVisible,
-            boolean proposedRowOn
-    ) {
-        return hasDirectAccess(
-                requestedVisible,
-                actionBarsWithSettings(),
-                proposedRowOn && SettingsScreenRow.isHooked(),
-                SettingsScreenRow.isHiddenOnProfile()
+                SharedPref.getBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE)
         );
     }
 
@@ -55,15 +43,13 @@ public final class NavigationSettingsAccessPolicy {
         return hasDirectAccess(
                 requestedVisible,
                 actionBarsWithSettings(),
-                SettingsScreenRow.isRowActive(),
-                proposedHideFromProfile && SettingsScreenRow.isHooked()
+                proposedHideFromProfile
         );
     }
 
     private static boolean hasDirectAccess(
             Set<Tab> requestedVisible,
             Set<ActionBar> actionBarsWithSettings,
-            boolean settingsRowActive,
             boolean hideFromProfile
     ) {
         if (requestedVisible == null || actionBarsWithSettings == null) return false;
@@ -72,10 +58,9 @@ public final class NavigationSettingsAccessPolicy {
                 ? Collections.singleton(Tab.HOME)
                 : requestedVisible;
         boolean anyActionBarHasSettings = !actionBarsWithSettings.isEmpty();
-        boolean profileHasEntry = settingsRowActive
-                || (!hideFromProfile
+        boolean profileHasEntry = !hideFromProfile
                 && (actionBarsWithSettings.contains(ActionBar.PROFILE)
-                || !anyActionBarHasSettings));
+                || !anyActionBarHasSettings);
 
         return (visible.contains(Tab.HOME)
                 && actionBarsWithSettings.contains(ActionBar.MAIN_FEED))
@@ -99,8 +84,7 @@ public final class NavigationSettingsAccessPolicy {
         return hasDirectAccess(
                 requestedVisible,
                 actionBarsWithSettings,
-                SettingsScreenRow.isRowActive(),
-                SettingsScreenRow.isHiddenOnProfile()
+                SharedPref.getBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE)
         );
     }
 

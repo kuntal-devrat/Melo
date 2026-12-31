@@ -243,7 +243,7 @@ public class ActionBarPatch {
             Boolean isSelfProfile = userData.getUserId().equals(userSession.getUserId());
 
             if (pref.contains(Constants.AB_SETTINGS_ICON) && isSelfProfile
-                    && !app.morphe.extension.instagram.settings.SettingsScreenRow.isHiddenOnProfile()) {
+                    && !SharedPref.getBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE)) {
                 UI.pikoSettingsGear(viewGroup);
             }
 

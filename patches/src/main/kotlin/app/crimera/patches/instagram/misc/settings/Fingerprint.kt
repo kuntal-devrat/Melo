@@ -12,24 +12,7 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
-import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
-
-private const val SETTINGS_SCREEN_VIEW_MODEL =
-    "Lcom/instagram/settings2/core/viewmodel/SettingsScreenViewModel;"
-
-internal object SettingsScreenCreateViewFingerprint : Fingerprint(
-    name = "onCreateView",
-    returnType = "Landroid/view/View;",
-    parameters = listOf("Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;"),
-    custom = { _, classDef ->
-        classDef.methods.any { method ->
-            AccessFlags.STATIC.isSet(method.accessFlags) &&
-                method.returnType == SETTINGS_SCREEN_VIEW_MODEL &&
-                method.parameterTypes.map(Any::toString) == listOf(classDef.type)
-        }
-    },
-)
 
 internal object HookFlagsLoadFingerprint : Fingerprint(
     definingClass = HOOK_FLAGS_DESCRIPTOR,

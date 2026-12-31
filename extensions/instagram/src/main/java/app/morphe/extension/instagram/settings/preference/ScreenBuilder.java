@@ -1125,30 +1125,6 @@ public class ScreenBuilder {
                     )
             );
         }
-        if (app.morphe.extension.instagram.settings.SettingsScreenRow.isHooked()) {
-            Preference settingsRowPref = helper.switchPreference(
-                    str("piko_show_settings_screen_row"),
-                    str("piko_show_settings_screen_row_desc"),
-                    Settings.SHOW_SETTINGS_SCREEN_ROW
-            );
-            settingsRowPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                boolean enabled = Boolean.TRUE.equals(newValue);
-                if (!enabled && !NavigationSettingsAccessPolicy.hasDirectAccessAfterSettingsRowChange(
-                        app.morphe.extension.instagram.patches.navigation.NavigationBarPatch.loadConfig().visible(),
-                        false)) {
-                    NavigationSettingsAccessWarning.show(context, () -> {
-                        if (!helper.setValue(preference, false)) return false;
-                        if (preference instanceof android.preference.TwoStatePreference) {
-                            ((android.preference.TwoStatePreference) preference).setChecked(false);
-                        }
-                        return true;
-                    });
-                    return false;
-                }
-                return helper.setValue(preference, enabled);
-            });
-            addPreference(settingsRowPref);
-        }
         if (SettingsStatus.addSettings) {
             Preference hideFromProfilePref = helper.switchPreference(
                     str("piko_hide_settings_from_profile"),

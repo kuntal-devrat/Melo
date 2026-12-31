@@ -40,8 +40,6 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.instructions
-import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
@@ -299,42 +297,6 @@ val settingsPatch =
                     "invoke-static/range {v$contextRegister .. v$contextRegister}, " +
                         "$PATCHES_DESCRIPTOR/WelcomeMessage;->openWelcomeMessage(Landroid/content/Context;)V",
                 )
-            }
-
-            // Optional Meloneko Settings row at the top of Instagram's Settings and activity screen.
-            SettingsScreenCreateViewFingerprint.methodOrNull?.apply {
-                val returns = instructions.withIndex()
-                    .filter { it.value.opcode == Opcode.RETURN_OBJECT }
-                    .map { it.index }
-                if (returns.isNotEmpty()) {
-                    returns.asReversed().forEach { index ->
-                        val register = (instructions[index] as OneRegisterInstruction).registerA
-                        replaceInstruction(
-                            index,
-                            "invoke-static/range { v$register .. v$register }, " +
-                                "$ACTIVITY_SETTINGS_CLASS/SettingsScreenRow;->withRow(Landroid/view/View;)Landroid/view/View;",
-                        )
-                        addInstructions(
-                            index + 1,
-                            """
-                                move-result-object v$register
-                                return-object v$register
-                            """.trimIndent(),
-                        )
-                    }
-                    addInstruction(
-                        0,
-                        "invoke-static/range { p0 .. p0 }, " +
-                            "$ACTIVITY_SETTINGS_CLASS/SettingsScreenRow;->creating(Ljava/lang/Object;)V",
-                    )
-                    instagramInitHook.fingerprint.method.apply {
-                        val initIndex = indexOfFirstInstructionOrThrow(Opcode.INVOKE_SUPER) + 1
-                        addInstruction(
-                            initIndex,
-                            "invoke-static {}, $ACTIVITY_SETTINGS_CLASS/SettingsScreenRow;->markHooked()V",
-                        )
-                    }
-                }
             }
         }
     }
