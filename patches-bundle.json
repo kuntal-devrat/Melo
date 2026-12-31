@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-30T23:33:56",
-  "description": "Meloneko v0.2.1-dev.2 (Pre-release) for Instagram 459.1.0.56.68 (Morphe Patcher 2.8.2)\n\n#### New Features\n- feat(Instagram): add compatible H.264 MP4 download & conversion, rename bundle to Meloneko, update README (`ad9b848`)\n\n#### Bug Fixes\n- fix(download): scope VideoConverter guards to the current source (`1908763`)\n- fix(download): import java.io.File in DownloadRequest (`4294f96`)\n- fix(download): preserve HDR track URL, sweep stale cache, guard Opus, honor conflict policy (`4842ae9`)\n- fix(build): update piko-patches-library Maven URL to piko-org (`5f71f39`)\n\n#### Improvements\n- refactor(download): reuse MediaDownloader for H.264 conversion and fix CodeRabbit review findings (`e483d61`)",
-  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.2.1-dev.2/patches-0.2.1-dev.2.mpp",
+  "created_at": "2026-12-31T21:02:38",
+  "description": "Meloneko v0.2.2-dev.1 (Pre-release) for Instagram 459.1.0.56.68 (Morphe Patcher 2.8.2)\n\n#### New Features\n- feat(instagram): add one-time New Year 2027 popup and remove settings screen row toggle (`dd9d378`)\n- feat(settings): split Meloneko settings row and hide-from-profile into two default-OFF toggles (#27) (`88225fd`)\n- feat(Instagram): sync upstream Piko/southstar21 fixes, fix comment sheet insets, add Meloneko Settings row (`e57875d`)\n\n#### Bug Fixes\n- fix: preserve motion recheck and hook-miss profile fallback on PR #57 (`8e61a34`)\n- fix string 2 (`89d9011`)\n- fix(liquidglass): avoid libbreakpad ANR on restart by delegating to InstaUtils (`31a37e5`)\n- fix: address CodeRabbit review findings on PR #57 (`d74148d`)\n- fix string (`688b891`)\n\n#### Improvements\n- docs: update README and add v0.2.1 changelog in Morphe format (`c6c321a`)\n- update string pt-br (`009878d`)",
+  "download_url": "https://github.com/kuntal-devrat/Melo/releases/download/v0.2.2-dev.1/patches-0.2.2-dev.1.mpp",
   "signature_download_url": "",
-  "version": "0.2.1-dev.2"
+  "version": "0.2.2-dev.1"
 }
