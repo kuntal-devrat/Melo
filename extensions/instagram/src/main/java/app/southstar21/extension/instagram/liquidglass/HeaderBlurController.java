@@ -23,6 +23,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import app.southstar21.extension.shared.liquidglass.BackdropSampler;
+import app.southstar21.extension.shared.liquidglass.Siblings;
 import app.southstar21.extension.shared.liquidglass.SurfaceSnapshots;
 import app.southstar21.extension.shared.settings.Dims;
 import java.lang.ref.WeakReference;
@@ -211,11 +212,9 @@ final class HeaderBlurController {
                 View child = page.getChildAt(i);
                 if (child.getVisibility() != View.VISIBLE || child.getAlpha() == 0f) continue;
                 if (child instanceof EdgeBlurView || child instanceof HeaderButtonsOverlay) continue;
-                int save = rc.save();
-                rc.translate(child.getLeft() + child.getTranslationX(), child.getTop() + child.getTranslationY());
                 RenderLoop.recorded(child);
-                child.draw(rc);
-                rc.restoreToCount(save);
+                // Without its videos' own views, which would move their surfaces (see Siblings).
+                Siblings.draw(rc, child, true);
             }
             // Videos are holes in the recording: copies where those work, then the base color.
             if (snapshots == null) return;
@@ -231,7 +230,7 @@ final class HeaderBlurController {
      * which pass the padding on instead of scrolling under it, hence the two views.) Values
      * Instagram sets later become the new base.
      */
-    private static final class TopShift {
+    static final class TopShift {
         private static final int MAX_CONSECUTIVE_REVERTS = 3;
         private static final long REVERT_WINDOW_MS = 1000L;
 
@@ -245,6 +244,8 @@ final class HeaderBlurController {
         private int revertStreak;
         private int insetFlipStreak;
         private boolean backedOff;
+        /** Waiting for a layout pass to scroll the list back after a padding change. */
+        private boolean correcting;
         private WeakReference<View.OnLayoutChangeListener> pendingKeep;
 
         TopShift(View container, View list) {
@@ -301,6 +302,7 @@ final class HeaderBlurController {
             if (revertStreak >= MAX_CONSECUTIVE_REVERTS || insetFlipStreak >= MAX_CONSECUTIVE_REVERTS) {
                 return backOff(c, l, lp, curMargin, curPadding);
             }
+            boolean insetChanged = inset != lastInset;
             appliedMargin = margin;
             appliedPadding = padding;
             lastInset = inset;
@@ -309,10 +311,14 @@ final class HeaderBlurController {
             hasApplied = inset != 0;
             // A list keeps its items' coordinates across a padding change, which scrolls it by the
             // difference. Note how far the first item sits below the list's padding and scroll it
-            // back there once the list has been laid out again.
-            View anchor = l instanceof ViewGroup && ((ViewGroup) l).getChildCount() > 0
+            // back there once the list has been laid out again. Only then: Explore's topic pills
+            // move the list's container while it scrolls, and scrolling the list back each time
+            // undid the swipe and pulled the page down into its refresh spinner (#163).
+            int added = padding - curPadding;
+            boolean keep = needsCorrection(added, insetChanged, !l.canScrollVertically(-1));
+            View anchor = keep && l instanceof ViewGroup && ((ViewGroup) l).getChildCount() > 0
                     ? ((ViewGroup) l).getChildAt(0) : null;
-            if (anchor != null) keepInPlace(l, anchor);
+            if (anchor != null && !correcting) keepInPlace(l, anchor, added);
             if (curPadding != padding) {
                 l.setPadding(l.getPaddingLeft(), padding, l.getPaddingRight(), l.getPaddingBottom());
             }
@@ -321,6 +327,26 @@ final class HeaderBlurController {
                 c.setLayoutParams(lp);
             }
             return true;
+        }
+
+        /**
+         * Whether the list has to be scrolled after {@code added} px of padding: when the inset
+         * itself changed, or for a list at its top, whose first item belongs right below the
+         * padding. Further down, the items already are where the last inset put them.
+         */
+        static boolean needsCorrection(int added, boolean insetChanged, boolean atTop) {
+            return added != 0 && (insetChanged || atTop);
+        }
+
+        /**
+         * How far to scroll for a first item that drifted by {@code drift} after {@code added} px
+         * of padding. The padding moves it by that much at most, the rest is the user's own swipe.
+         * {@code room} is how far the list can scroll back up (-1: unknown): a list told to go
+         * past its top hands the rest to the pull to refresh around it.
+         */
+        static int correction(int drift, int added, int room) {
+            int fix = added > 0 ? Math.max(-added, Math.min(0, drift)) : Math.min(-added, Math.max(0, drift));
+            return fix < 0 && room >= 0 ? Math.max(fix, -room) : fix;
         }
 
         private boolean backOff(View c, View l, ViewGroup.MarginLayoutParams lp, int curMargin, int curPadding) {
@@ -352,10 +378,12 @@ final class HeaderBlurController {
                 list.removeOnLayoutChangeListener(listener);
             }
             pendingKeep = null;
+            correcting = false;
         }
 
-        private void keepInPlace(View list, View anchor) {
+        private void keepInPlace(View list, View anchor, int added) {
             clearPendingKeep(list);
+            correcting = true;
             final WeakReference<View> anchorRef = new WeakReference<>(anchor);
             final int before = anchor.getTop() - list.getPaddingTop();
             View.OnLayoutChangeListener listener = new View.OnLayoutChangeListener() {
@@ -365,6 +393,7 @@ final class HeaderBlurController {
                     if (pendingKeep != null && pendingKeep.get() == this) pendingKeep = null;
                     // Scroll after this layout pass has finished positioning the items.
                     v.post(() -> {
+                        correcting = false;
                         if (!v.isAttachedToWindow() || !(v instanceof ViewGroup)) return;
                         // The first item may be gone by then: Instagram builds a new feed list
                         // whenever a story closes, and its first item is a placeholder it swaps for
@@ -376,7 +405,15 @@ final class HeaderBlurController {
                                 : group.getChildCount() > 0 ? group.getChildAt(0) : null;
                         if (item == null) return;
                         int drift = item.getTop() - v.getPaddingTop() - before;
-                        if (drift != 0) v.scrollBy(0, drift);
+                        int room;
+                        if (!v.canScrollVertically(-1)) {
+                            room = 0;
+                        } else {
+                            int offset = scrollOffsetPx(v);
+                            room = offset > 0 ? offset : -1;
+                        }
+                        int fix = correction(drift, added, room);
+                        if (fix != 0) v.scrollBy(0, fix);
                     });
                 }
             };

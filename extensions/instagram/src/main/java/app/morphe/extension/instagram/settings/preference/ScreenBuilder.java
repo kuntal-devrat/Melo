@@ -1125,6 +1125,30 @@ public class ScreenBuilder {
                     )
             );
         }
+        if (SettingsStatus.addSettings) {
+            Preference hideFromProfilePref = helper.switchPreference(
+                    str("piko_hide_settings_from_profile"),
+                    str("piko_hide_settings_from_profile_desc"),
+                    Settings.HIDE_SETTINGS_FROM_PROFILE
+            );
+            hideFromProfilePref.setOnPreferenceChangeListener((preference, newValue) -> {
+                boolean hide = Boolean.TRUE.equals(newValue);
+                if (hide && !NavigationSettingsAccessPolicy.hasDirectAccessAfterHideFromProfileChange(
+                        app.morphe.extension.instagram.patches.navigation.NavigationBarPatch.loadConfig().visible(),
+                        true)) {
+                    NavigationSettingsAccessWarning.show(context, () -> {
+                        if (!helper.setValue(preference, true)) return false;
+                        if (preference instanceof android.preference.TwoStatePreference) {
+                            ((android.preference.TwoStatePreference) preference).setChecked(true);
+                        }
+                        return true;
+                    });
+                    return false;
+                }
+                return helper.setValue(preference, hide);
+            });
+            addPreference(hideFromProfilePref);
+        }
     }
 
     private void buildProfileSection() {
