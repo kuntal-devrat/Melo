@@ -42,6 +42,8 @@ final class BottomSheetImeAdjuster {
     private static final int FALLBACK_MIN_IME_DP = 100;
     /** Wait briefly while the IME animates so sheets that already lift themselves aren't double-padded. */
     private static final long IME_STUCK_GRACE_MS = 180L;
+    /** Wait briefly after translationY stops changing so resting slid-down sheets still get clearance. */
+    private static final long MOTION_SETTLE_MS = 120L;
 
     private final View decor;
     private final int containerId;
@@ -58,9 +60,15 @@ final class BottomSheetImeAdjuster {
     private WeakReference<View> containerRef = new WeakReference<>(null);
     private WeakReference<View> contentRef = new WeakReference<>(null);
     private WeakReference<View> composerRef = new WeakReference<>(null);
+    private WeakReference<View> motionParentRef = new WeakReference<>(null);
+    private final Runnable pendingRecheck = this::runPendingRecheck;
+    private boolean recheckScheduled;
     private int lastImeBottom;
     private int lastObservedOverlap;
     private long overlapSinceMs;
+    private float lastParentTranslationY = Float.NaN;
+    private float lastContentTranslationY = Float.NaN;
+    private long lastMotionMs;
 
     private static final class ContainerMarginState {
         final int originalBottomMargin;
@@ -168,6 +176,48 @@ final class BottomSheetImeAdjuster {
             return false;
         }
         return elapsedMs >= graceMs;
+    }
+
+    /**
+     * Pure helper: detects active drag/slide motion from changing translation values so a
+     * stationary compact sheet with a non-zero resting translationY still receives clearance.
+     */
+    static boolean isSheetMotionActive(
+            float parentTranslationY,
+            float contentTranslationY,
+            float previousParentTranslationY,
+            float previousContentTranslationY,
+            long elapsedSinceMotionMs,
+            long settleMs) {
+        if (Float.isNaN(previousParentTranslationY) || Float.isNaN(previousContentTranslationY)) {
+            return false;
+        }
+        if (Math.abs(parentTranslationY - previousParentTranslationY) > 0.5f
+                || Math.abs(contentTranslationY - previousContentTranslationY) > 0.5f) {
+            return true;
+        }
+        return elapsedSinceMotionMs >= 0L && elapsedSinceMotionMs < settleMs;
+    }
+
+    private void runPendingRecheck() {
+        recheckScheduled = false;
+        if (!decor.isAttachedToWindow()) {
+            reset();
+            return;
+        }
+        update();
+    }
+
+    private void scheduleRecheck(long delayMs) {
+        if (recheckScheduled || !decor.isAttachedToWindow()) return;
+        recheckScheduled = true;
+        decor.postDelayed(pendingRecheck, Math.max(1L, delayMs));
+    }
+
+    private void cancelRecheck() {
+        if (!recheckScheduled) return;
+        recheckScheduled = false;
+        decor.removeCallbacks(pendingRecheck);
     }
 
     void update() {
@@ -318,16 +368,22 @@ final class BottomSheetImeAdjuster {
             lastObservedOverlap = needed;
             overlapSinceMs = now;
             if (!isImeOverlapStuck(needed, imeBottom, prevOverlap, prevIme, 0L, IME_STUCK_GRACE_MS)) {
+                scheduleRecheck(IME_STUCK_GRACE_MS);
                 return;
             }
         }
+        long elapsed = now - overlapSinceMs;
         if (isImeOverlapStuck(needed, imeBottom, lastObservedOverlap, lastImeBottom,
-                now - overlapSinceMs, IME_STUCK_GRACE_MS)) {
+                elapsed, IME_STUCK_GRACE_MS)) {
+            cancelRecheck();
             setComposerPadding(content, needed);
+        } else {
+            scheduleRecheck(IME_STUCK_GRACE_MS - elapsed);
         }
     }
 
     private void resetImeTracking() {
+        cancelRecheck();
         lastImeBottom = 0;
         lastObservedOverlap = 0;
         overlapSinceMs = 0L;
@@ -364,10 +420,33 @@ final class BottomSheetImeAdjuster {
         restorePaddingMap(adjustedComposerPadding);
     }
 
-    private static boolean isSheetDragging(@NonNull View content) {
+    private boolean isSheetDragging(@NonNull View content) {
         if (!(content.getParent() instanceof View)) return false;
         View parent = (View) content.getParent();
-        return Math.abs(parent.getTranslationY()) > 1f || Math.abs(content.getTranslationY()) > 1f;
+        float parentY = parent.getTranslationY();
+        float contentY = content.getTranslationY();
+        long now = SystemClock.uptimeMillis();
+        if (motionParentRef.get() != parent) {
+            motionParentRef = new WeakReference<>(parent);
+            lastParentTranslationY = parentY;
+            lastContentTranslationY = contentY;
+            lastMotionMs = 0L;
+            return false;
+        }
+        boolean moved = Math.abs(parentY - lastParentTranslationY) > 0.5f
+                || Math.abs(contentY - lastContentTranslationY) > 0.5f;
+        long elapsed = lastMotionMs == 0L ? MOTION_SETTLE_MS : now - lastMotionMs;
+        boolean active = isSheetMotionActive(
+                parentY, contentY, lastParentTranslationY, lastContentTranslationY, elapsed, MOTION_SETTLE_MS);
+        if (moved) {
+            lastParentTranslationY = parentY;
+            lastContentTranslationY = contentY;
+            lastMotionMs = now;
+            scheduleRecheck(MOTION_SETTLE_MS);
+        } else if (active) {
+            scheduleRecheck(MOTION_SETTLE_MS - elapsed);
+        }
+        return active;
     }
 
     @Nullable
@@ -476,6 +555,10 @@ final class BottomSheetImeAdjuster {
 
     void reset() {
         resetImeTracking();
+        motionParentRef = new WeakReference<>(null);
+        lastParentTranslationY = Float.NaN;
+        lastContentTranslationY = Float.NaN;
+        lastMotionMs = 0L;
         resetImeMargins();
         resetSheetInsets();
         resetComposerPadding();

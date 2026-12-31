@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import app.southstar21.extension.shared.liquidglass.BackdropSampler;
+import app.southstar21.extension.shared.liquidglass.Siblings;
 import app.southstar21.extension.shared.liquidglass.SurfaceSnapshots;
 import app.southstar21.extension.shared.settings.ColorMath;
 import app.southstar21.extension.shared.settings.Dims;
@@ -634,6 +635,11 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
         state = state * 31 + bar.getTop();
         state = state * 31 + Float.floatToIntBits(bar.getTranslationX());
         state = state * 31 + Float.floatToIntBits(bar.getTranslationY());
+        int surfaces = Siblings.surfaceChanges(bar);
+        if (surfaces != surfacesSeen) {
+            surfacesSeen = surfaces;
+            changed = true;
+        }
         if (state != contentState) {
             contentState = state;
             changed = true;
@@ -654,6 +660,8 @@ final class LiquidGlassController implements ViewTreeObserver.OnPreDrawListener 
 
     /** What changed near the bar (see {@link #contentChanged}). */
     private final ChangeWatch contentWatch = new ChangeWatch();
+    /** The {@link Siblings#surfaceChanges} count seen on the last frame. */
+    private int surfacesSeen = -1;
     private final android.graphics.RectF watchRegion = new android.graphics.RectF();
 
     private void enforce() {

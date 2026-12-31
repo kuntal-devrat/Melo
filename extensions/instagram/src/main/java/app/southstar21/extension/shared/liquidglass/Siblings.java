@@ -88,6 +88,8 @@ public final class Siblings {
     private static final Map<View, Window> windows = new WeakHashMap<>();
     private static final Paint CLEAR = new Paint();
     private static boolean failureLogged;
+    /** Optional hook invoked for each child recorded directly via the flattened path (loop detection). */
+    public static volatile java.util.function.Consumer<View> onChildDrawn;
 
     static {
         CLEAR.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
@@ -179,6 +181,8 @@ public final class Siblings {
             drawContents(canvas, (ViewGroup) child, holes, holders);
         } else {
             // Drawing a view leaves its own scroll to whoever draws it.
+            java.util.function.Consumer<View> recorded = onChildDrawn;
+            if (recorded != null) recorded.accept(child);
             canvas.translate(-child.getScrollX(), -child.getScrollY());
             child.draw(canvas);
         }

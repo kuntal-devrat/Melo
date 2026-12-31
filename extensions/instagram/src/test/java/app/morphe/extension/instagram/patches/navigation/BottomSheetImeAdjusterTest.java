@@ -87,4 +87,17 @@ public class BottomSheetImeAdjusterTest {
         assertFalse(BottomSheetImeAdjuster.isImeOverlapStuck(0, 910, 812, 910, 300, 180));
         assertFalse(BottomSheetImeAdjuster.isImeOverlapStuck(812, 0, 812, 910, 300, 180));
     }
+
+    @Test
+    public void restingSheetWithOffsetIsNotTreatedAsDragging() {
+        // First observation (NaN previous) -> not moving.
+        assertFalse(BottomSheetImeAdjuster.isSheetMotionActive(420f, 0f, Float.NaN, Float.NaN, 120, 120));
+        // Stationary compact sheet sitting slid down at 420px past settle window -> NOT dragging.
+        assertFalse(BottomSheetImeAdjuster.isSheetMotionActive(420f, 0f, 420f, 0f, 120, 120));
+        // Translation actively changing -> dragging.
+        assertTrue(BottomSheetImeAdjuster.isSheetMotionActive(435f, 0f, 420f, 0f, 200, 120));
+        assertTrue(BottomSheetImeAdjuster.isSheetMotionActive(420f, 12f, 420f, 0f, 200, 120));
+        // Recently moved, still inside settle window -> dragging until settled.
+        assertTrue(BottomSheetImeAdjuster.isSheetMotionActive(420f, 0f, 420f, 0f, 60, 120));
+    }
 }

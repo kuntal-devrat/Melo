@@ -405,7 +405,14 @@ final class HeaderBlurController {
                                 : group.getChildCount() > 0 ? group.getChildAt(0) : null;
                         if (item == null) return;
                         int drift = item.getTop() - v.getPaddingTop() - before;
-                        int fix = correction(drift, added, v.canScrollVertically(-1) ? scrollOffsetPx(v) : 0);
+                        int room;
+                        if (!v.canScrollVertically(-1)) {
+                            room = 0;
+                        } else {
+                            int offset = scrollOffsetPx(v);
+                            room = offset > 0 ? offset : -1;
+                        }
+                        int fix = correction(drift, added, room);
                         if (fix != 0) v.scrollBy(0, fix);
                     });
                 }

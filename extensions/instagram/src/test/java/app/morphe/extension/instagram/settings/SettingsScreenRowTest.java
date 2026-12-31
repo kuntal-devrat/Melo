@@ -133,4 +133,11 @@ public class SettingsScreenRowTest {
         SharedPref.setBooleanPref(Settings.SHOW_SETTINGS_SCREEN_ROW.key, false);
         assertFalse(SettingsScreenRow.isHiddenOnProfile());
     }
+
+    @Test
+    public void appearanceSectionRemainsAvailableWhenSettingsRowHooked() {
+        assertFalse(SettingsStatus.appearanceSection(context));
+        SettingsScreenRow.markHooked();
+        assertTrue(SettingsStatus.appearanceSection(context));
+    }
 }

@@ -16,7 +16,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
-final class NavigationSettingsAccessPolicy {
+public final class NavigationSettingsAccessPolicy {
     enum ActionBar {
         MAIN_FEED,
         PROFILE,
@@ -28,12 +28,24 @@ final class NavigationSettingsAccessPolicy {
     }
 
     static boolean hasDirectAccess(Set<Tab> requestedVisible) {
-        return hasDirectAccess(requestedVisible, actionBarsWithSettings());
+        return hasDirectAccess(requestedVisible, actionBarsWithSettings(), SettingsScreenRow.isHiddenOnProfile());
+    }
+
+    public static boolean hasDirectAccessAfterSettingsRowChange(
+            Set<Tab> requestedVisible,
+            boolean proposedRowOn
+    ) {
+        return hasDirectAccess(
+                requestedVisible,
+                actionBarsWithSettings(),
+                proposedRowOn && SettingsScreenRow.isHooked()
+        );
     }
 
     private static boolean hasDirectAccess(
             Set<Tab> requestedVisible,
-            Set<ActionBar> actionBarsWithSettings
+            Set<ActionBar> actionBarsWithSettings,
+            boolean settingsRowActive
     ) {
         if (requestedVisible == null || actionBarsWithSettings == null) return false;
 
@@ -45,7 +57,7 @@ final class NavigationSettingsAccessPolicy {
         return (visible.contains(Tab.HOME)
                 && actionBarsWithSettings.contains(ActionBar.MAIN_FEED))
                 || (visible.contains(Tab.PROFILE)
-                && (SettingsScreenRow.isHiddenOnProfile()
+                && (settingsRowActive
                 || actionBarsWithSettings.contains(ActionBar.PROFILE)
                 || !anyActionBarHasSettings))
                 || (visible.contains(Tab.MESSAGES)
@@ -64,7 +76,7 @@ final class NavigationSettingsAccessPolicy {
         if (proposedHasSettings) actionBarsWithSettings.add(changed);
         else actionBarsWithSettings.remove(changed);
 
-        return hasDirectAccess(requestedVisible, actionBarsWithSettings);
+        return hasDirectAccess(requestedVisible, actionBarsWithSettings, SettingsScreenRow.isHiddenOnProfile());
     }
 
     private static EnumSet<ActionBar> actionBarsWithSettings() {
