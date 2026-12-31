@@ -175,13 +175,11 @@ val disableScreenshotDetection =
             } else {
                 InstantSecureWindow459Fingerprint.method
             }).apply {
-                // Instants manage their own secure state outside the DM window controller,
-                // so allow either the dedicated Instants toggle or global screenshot bypass.
+                // Instants manage their own secure state outside the DM window controller.
                 addInstructions(
                     0,
                     """
-                    invoke-static {}, $PREF_DESCRIPTOR->allowInstantsScreenshots()Z
-                    move-result v0
+                    $PREF_CALL v0
                     if-eqz v0, :piko
                     const/4 p1, 0x0
                     """.trimIndent(),

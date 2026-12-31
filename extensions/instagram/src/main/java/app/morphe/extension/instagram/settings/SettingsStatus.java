@@ -505,12 +505,7 @@ public class SettingsStatus {
         FLAGS.put(str("piko_view_live_anonymously"),SettingsStatus.viewLiveAnonymously);
         FLAGS.put(str("piko_view_stories_anonymously"),SettingsStatus.viewStoriesAnonymously);
         FLAGS.put(str("piko_pause_reels_watch_history"), SettingsStatus.pauseReelsWatchHistory);
-        FLAGS.put(str("piko_instants_title"),
-                SettingsStatus.instantsDownload
-                        || SettingsStatus.instantsGallery
-                        || SettingsStatus.uploadFullQuality
-                        || SettingsStatus.disableScreenshotDetection);
-        FLAGS.put(str("piko_instants_allow_screenshots"), SettingsStatus.disableScreenshotDetection);
+        FLAGS.put(str("piko_instants_title"),SettingsStatus.instantsDownload || SettingsStatus.instantsGallery || SettingsStatus.uploadFullQuality);
         FLAGS.put(str("piko_instants_gallery_upload"), SettingsStatus.instantsGallery);
         FLAGS.put(str("piko_instants_confirm_before_send"), SettingsStatus.instantsGallery);
         FLAGS.put(str("piko_instants_allow_long_videos"), SettingsStatus.instantsGallery);

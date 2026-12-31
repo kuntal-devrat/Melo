@@ -33,7 +33,6 @@ public class InstantsIssue27Test {
     public void setUp() {
         Context context = RuntimeEnvironment.getApplication();
         Utils.setContext(context);
-        SharedPref.setBooleanPref(Settings.INSTANTS_ALLOW_SCREENSHOTS.key, false);
         SharedPref.setBooleanPref(Settings.DISABLE_SCREENSHOT_DETECTION.key, false);
         SharedPref.setBooleanPref(Settings.TURN_ON_ALL_GHOST_MODES.key, false);
     }
@@ -82,19 +81,17 @@ public class InstantsIssue27Test {
     }
 
     @Test
-    public void allowInstantsScreenshotsDefaultsOffAndWorksIndependently() {
-        assertFalse(Settings.INSTANTS_ALLOW_SCREENSHOTS.defaultValue);
-        assertFalse(Pref.allowInstantsScreenshots());
-
-        // Dedicated Instants toggle unlocks Instants screenshots without enabling DM bypass.
-        SharedPref.setBooleanPref(Settings.INSTANTS_ALLOW_SCREENSHOTS.key, true);
-        assertTrue(Pref.allowInstantsScreenshots());
+    public void disableScreenshotDetectionWorksWithOrWithoutGhostMode() {
         assertFalse(Pref.disableScreenshotDetection());
 
-        // Global screenshot detection bypass continues to unlock Instants screenshots.
-        SharedPref.setBooleanPref(Settings.INSTANTS_ALLOW_SCREENSHOTS.key, false);
+        // Standalone toggle (Ghost Mode OFF).
         SharedPref.setBooleanPref(Settings.DISABLE_SCREENSHOT_DETECTION.key, true);
-        assertTrue(Pref.allowInstantsScreenshots());
+        SharedPref.setBooleanPref(Settings.TURN_ON_ALL_GHOST_MODES.key, false);
+        assertTrue(Pref.disableScreenshotDetection());
+
+        // Turn on all ghost modes (even with individual toggle OFF).
+        SharedPref.setBooleanPref(Settings.DISABLE_SCREENSHOT_DETECTION.key, false);
+        SharedPref.setBooleanPref(Settings.TURN_ON_ALL_GHOST_MODES.key, true);
         assertTrue(Pref.disableScreenshotDetection());
     }
 }

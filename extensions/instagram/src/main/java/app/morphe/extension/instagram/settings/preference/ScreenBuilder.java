@@ -728,7 +728,7 @@ public class ScreenBuilder {
             addPreference(
                     helper.switchPreference(
                             str("piko_disable_screenshot_detection"),
-                            "",
+                            str("piko_disable_screenshot_detection_desc"),
                             Settings.DISABLE_SCREENSHOT_DETECTION
                     )
             );
@@ -1323,15 +1323,6 @@ public class ScreenBuilder {
     }
 
     public void buildInstantsSection() {
-        if (SettingsStatus.disableScreenshotDetection) {
-            addPreference(
-                    helper.switchPreference(
-                            str("piko_instants_allow_screenshots"),
-                            str("piko_instants_allow_screenshots_desc"),
-                            Settings.INSTANTS_ALLOW_SCREENSHOTS
-                    )
-            );
-        }
         if (SettingsStatus.instantsDownload) {
             addPreference(
                     helper.switchPreference(
@@ -2019,10 +2010,7 @@ public class ScreenBuilder {
                 || SettingsStatus.reelNoLongPressMenu
                 || SettingsStatus.roundedReelCorners;
         boolean story = SettingsStatus.storySection();
-        boolean instants = SettingsStatus.instantsDownload
-                || SettingsStatus.instantsGallery
-                || SettingsStatus.uploadFullQuality
-                || SettingsStatus.disableScreenshotDetection;
+        boolean instants = SettingsStatus.instantsDownload || SettingsStatus.instantsGallery || SettingsStatus.uploadFullQuality;
         boolean links = SettingsStatus.linksSection();
         boolean download = SettingsStatus.downloadSection();
         boolean appearance = SettingsStatus.appearanceSection(context);

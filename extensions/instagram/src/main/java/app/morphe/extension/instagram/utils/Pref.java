@@ -126,10 +126,6 @@ public class Pref {
         return SharedPref.getBooleanPref(Settings.DISABLE_SCREENSHOT_DETECTION) || Pref.getTurnOnAllGhostModes();
     }
 
-    public static boolean allowInstantsScreenshots() {
-        return SharedPref.getBooleanPref(Settings.INSTANTS_ALLOW_SCREENSHOTS) || disableScreenshotDetection();
-    }
-
     public static boolean disableTypingStatus() {
         return SharedPref.getBooleanPref(Settings.DISABLE_TYPING_STATUS) || Pref.getTurnOnAllGhostModes();
     }
