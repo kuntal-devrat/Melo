@@ -141,6 +141,10 @@ public class SettingsScreenRowTest {
         SharedPref.setBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE.key, true);
         assertFalse(SettingsScreenRow.isRowActive());
         assertTrue(SettingsScreenRow.isHiddenOnProfile());
+
+        // Hook miss must restore profile access even if HIDE_SETTINGS_FROM_PROFILE is saved ON.
+        ReflectionHelpers.setStaticField(SettingsScreenRow.class, "hooked", false);
+        assertFalse(SettingsScreenRow.isHiddenOnProfile());
     }
 
     @Test

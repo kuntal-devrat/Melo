@@ -56,7 +56,7 @@ public final class NavigationSettingsAccessPolicy {
                 requestedVisible,
                 actionBarsWithSettings(),
                 SettingsScreenRow.isRowActive(),
-                proposedHideFromProfile
+                proposedHideFromProfile && SettingsScreenRow.isHooked()
         );
     }
 

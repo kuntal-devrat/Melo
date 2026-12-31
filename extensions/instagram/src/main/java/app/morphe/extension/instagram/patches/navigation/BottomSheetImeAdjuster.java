@@ -334,8 +334,14 @@ final class BottomSheetImeAdjuster {
     private void applyOpenComposerImeClearance(int imeBottom) {
         View content = findActiveContent();
         View composer = content != null ? findActiveComposer(content) : null;
-        if (content == null || composer == null || isSheetDragging(content) || content.findFocus() == null) {
+        if (content == null || composer == null || content.findFocus() == null) {
             resetImeTracking();
+            resetComposerPadding();
+            return;
+        }
+        if (isSheetDragging(content)) {
+            // Preserve the motion-settle recheck scheduled by isSheetDragging().
+            clearImeOverlapHistory();
             resetComposerPadding();
             return;
         }
@@ -382,11 +388,15 @@ final class BottomSheetImeAdjuster {
         }
     }
 
-    private void resetImeTracking() {
-        cancelRecheck();
+    private void clearImeOverlapHistory() {
         lastImeBottom = 0;
         lastObservedOverlap = 0;
         overlapSinceMs = 0L;
+    }
+
+    private void resetImeTracking() {
+        cancelRecheck();
+        clearImeOverlapHistory();
     }
 
     private int currentAppliedComposerPadding(@NonNull View content) {

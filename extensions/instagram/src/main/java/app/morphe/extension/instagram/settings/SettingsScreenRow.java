@@ -85,9 +85,9 @@ public final class SettingsScreenRow {
         return hooked && isEnabled();
     }
 
-    /** True when the user chose to hide the Meloneko Settings button/icon from the profile screen. */
+    /** True when the hook is active and the user chose to hide the profile settings button/icon. */
     public static boolean isHiddenOnProfile() {
-        return SharedPref.getBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE);
+        return hooked && SharedPref.getBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE);
     }
 
     @SuppressWarnings("unused")
