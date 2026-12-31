@@ -37,7 +37,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 
 | Patch | Description | Default | Source |
 | :--- | :--- | :--- | :--- |
-| `Add settings` | Adds Meloneko settings inside Instagram | On | Piko |
+| `Add settings` | Adds Meloneko settings inside Instagram (with optional **Hide Meloneko settings from profile** toggle, off by default in Appearance with lockout protection, and a one-time New Year 2027 greeting on Jan 1) | On | Piko + Meloneko |
 | `App lock` | Guards Instagram behind fingerprint, face, or screen lock with configurable re-lock timeout and hidden recent-apps preview (toggle off by default in Security) | On | [HazyArc14](https://github.com/HazyArc14) / [PilaScat](https://github.com/PilaScat) ([piko#2245](https://github.com/crimera/piko/pull/2245), [#2318](https://github.com/crimera/piko/pull/2318)) + [Hushfeed](https://github.com/SysAdminDoc/hushfeed) |
 | `Change app icon` | Changes the launcher icon | On | Piko |
 | `Change like animation` | Selects from built-in like animations | On | Piko |
@@ -75,7 +75,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Fix story position` | Removes doubled top status-bar offset in modal stories | On | [SaintMusa](https://github.com/SaintMusa) ([piko#2438](https://github.com/crimera/piko/pull/2438)) |
 | `Focus Lock` | Locks Reels/Explore blocking for a selected duration | On | Piko |
 | `Friendship status indicator` | Shows follow-back indicators on profiles and lists | On | Piko |
-| `Glass navigation bar` | Replaces the bottom tab bar with an iOS 26 Liquid Glass pill powered by Glass Garage & Glass Studio (Droplet style, live blur, edge refraction, glide gestures, header blur, Bottom edge blur toggle, Reels seekbar placement), plus a grouped Meloneko Glass extras panel (Share menu, Comments with ambient light & deep blur, 3-line/generic & modal sheets, DM thread, Story bar, secondary headers, and feed pills; toggle off by default in Appearance) | On | [southstar21](https://github.com/southstar21dev/southstar21-patches) + [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) + Meloneko |
+| `Glass navigation bar` | Replaces the bottom tab bar with an iOS 26 Liquid Glass pill powered by Glass Garage & Glass Studio (Droplet style, live blur, edge refraction, glide gestures, header blur, Bottom edge blur toggle, Reels seekbar placement), plus a grouped Meloneko Glass extras panel (Share menu, Comments with ambient light & deep blur, 3-line/generic & modal sheets, DM thread, Story bar, secondary headers, and feed pills; Search/Explore freeze fix, comment-sheet inset/IME fixes, and Glass Studio restart ANR fix; toggle off by default in Appearance) | On | [southstar21](https://github.com/southstar21dev/southstar21-patches) + [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) + Meloneko |
 | `Hidden chats` | Moves selected DM threads into a separate inbox | On | Piko |
 | `Hide Reels comment bar` | Hides the comment bar at the bottom of Reels | On | Piko |
 | `Hide Reels follow button` | Hides the follow button on Reels | On | Piko |
@@ -110,7 +110,7 @@ Prebuilt `.mpp` bundles are also available on [GitHub Releases](https://github.c
 | `Rounded media corners in feed, story and reels` | Rounds feed, story, and reel media corners with **Less Rounded**, **Medium**, and **High** (`16` / `24` / `30 dp`) presets (following video bounds on letterboxed Reels) and optional carousel peek (toggles off by default in Story, Posts, and Reels) | On | [vippium](https://github.com/vippium) ([piko#2432](https://github.com/crimera/piko/pull/2432)) + [HushGram](https://github.com/SysAdminDoc/HushGram) |
 | `Sanitize share links` | Removes tracking parameters from shared URLs | On | Piko |
 | `Save chat photos and videos` | Adds native Save to long-press menu on plain gallery photos and videos in DMs (toggle off by default in Downloads) | On | [jizzy002](https://github.com/jizzy002) ([HushGram#1040](https://github.com/SysAdminDoc/HushGram/pull/1040)) |
-| `Save Instants` | Archives viewed Instants locally | On | Piko |
+| `Save Instants` | Archives viewed Instants locally (skips `instantssample-` placeholder records) | On | Piko |
 | `Save deleted messages` | Stores incoming DMs locally with deleted-message inbox and inline chat retention | On | Piko + [kuntal-devrat](https://github.com/kuntal-devrat) ([piko#2539](https://github.com/crimera/piko/pull/2539)) |
 | `Save media comment` | Adds a download button to media comments | On | Piko |
 | `Send keyboard GIFs` | Sends GIFs from system keyboards directly in DMs | On | Piko |
@@ -139,6 +139,10 @@ Requires JDK 17+, Android SDK (`local.properties` with `sdk.dir=...` or `ANDROID
 ```
 
 The built bundle is written to `patches/build/libs/patches-<version>.mpp`.
+
+## Translations
+
+Updated Brazilian Portuguese (`pt-BR`) strings courtesy of [@ViictorNunes](https://github.com/ViictorNunes) ([Melo#55](https://github.com/kuntal-devrat/Melo/pull/55)).
 
 ## Attribution & License
 
