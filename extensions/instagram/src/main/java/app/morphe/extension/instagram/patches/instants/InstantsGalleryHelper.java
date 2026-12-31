@@ -392,6 +392,23 @@ public final class InstantsGalleryHelper {
         });
     }
 
+    static int computeHeaderLeftMargin(
+            int containerLeft,
+            int containerRight,
+            int rootWindowX,
+            int buttonSize,
+            int edgeMargin,
+            int gap,
+            boolean isRtl
+    ) {
+        // Place beside the close (X) button on the start side so the end side stays clear
+        // whether Instagram shows one button (Archive) or two (Archive + Camera/Toggle).
+        if (isRtl) {
+            return containerRight - rootWindowX - edgeMargin - buttonSize * 2 - gap;
+        }
+        return containerLeft - rootWindowX + edgeMargin + buttonSize + gap;
+    }
+
     private static void positionInHeader(Context context, View root, FrameLayout.LayoutParams params) {
         View container = viewfinderContainer(root);
         if (container == null) return;
@@ -400,9 +417,18 @@ public final class InstantsGalleryHelper {
         int[] rootPos = new int[2];
         root.getLocationInWindow(rootPos);
         int size = params.width;
+        boolean isRtl = root.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         params.gravity = Gravity.TOP | Gravity.LEFT;
         params.topMargin = cont.top - rootPos[1] - dp(context, 48) - dp(context, 4);
-        params.leftMargin = cont.right - rootPos[0] - dp(context, 4) - size * 2 - dp(context, 8);
+        params.leftMargin = computeHeaderLeftMargin(
+                cont.left,
+                cont.right,
+                rootPos[0],
+                size,
+                dp(context, 4),
+                dp(context, 8),
+                isRtl
+        );
     }
 
     private static android.graphics.Rect viewfinderRect(View root) {

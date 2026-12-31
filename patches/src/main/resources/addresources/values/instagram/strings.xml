@@ -1032,6 +1032,8 @@
     <string name="piko_rounded_story_corner_radius">Story corner radius</string>
     <string name="piko_rounded_reel_corner_radius">Reel corner radius</string>
     <string name="piko_rounded_corner_radius_desc">Choose how rounded the corners should look</string>
+    <string name="piko_instants_allow_screenshots">Allow screenshots in Instants</string>
+    <string name="piko_instants_allow_screenshots_desc">Removes Instagram\'s screen-capture restriction in the Instants viewer without enabling global screenshot detection bypass for DMs.</string>
     <string name="piko_hide_settings_from_profile">Hide Meloneko settings from profile</string>
     <string name="piko_hide_settings_from_profile_desc">Hides the Meloneko Settings button and icon from your profile. You can still open settings from the app icon shortcut or another action bar.</string>
 </resources>

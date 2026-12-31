@@ -52,6 +52,7 @@ public class Settings {
     public static final BooleanSetting INSTANTS_GALLERY_UPLOAD = new BooleanSetting("instants_gallery_upload", false, NOT_REQUIRED);
     public static final BooleanSetting INSTANTS_CONFIRM_BEFORE_SEND = new BooleanSetting("instants_confirm_before_send", false, NOT_REQUIRED);
     public static final BooleanSetting INSTANTS_ALLOW_LONG_VIDEOS = new BooleanSetting("instants_allow_long_videos", false, NOT_REQUIRED);
+    public static final BooleanSetting INSTANTS_ALLOW_SCREENSHOTS = new BooleanSetting("instants_allow_screenshots", false, NOT_REQUIRED);
     public static final BooleanSetting INSTANTS_FULL_QUALITY = new BooleanSetting("instants_full_quality", false, NOT_REQUIRED);
     public static final StringSetting INSTANTS_TRANSCODE_BITRATE = new StringSetting("instants_transcode_bitrate", "6", NOT_REQUIRED);
     public static final StringSetting INSTANTS_TRANSCODE_FRAME_RATE = new StringSetting("instants_transcode_frame_rate", "30", NOT_REQUIRED);
