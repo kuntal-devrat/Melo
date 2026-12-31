@@ -1033,6 +1033,8 @@
     <string name="piko_rounded_reel_corner_radius">Reel corner radius</string>
     <string name="piko_rounded_corner_radius_desc">Choose how rounded the corners should look</string>
     <string name="piko_show_settings_screen_row">Show Meloneko row in Instagram settings</string>
-    <string name="piko_show_settings_screen_row_desc">Adds a Meloneko Settings row at the top of Instagram\'s Settings and activity screen and hides the settings button from your profile.</string>
+    <string name="piko_show_settings_screen_row_desc">Adds a Meloneko Settings row at the top of Instagram\'s Settings and activity screen.</string>
+    <string name="piko_hide_settings_from_profile">Hide Meloneko settings from profile</string>
+    <string name="piko_hide_settings_from_profile_desc">Hides the Meloneko Settings button and icon from your profile. You can still open settings from the app icon shortcut, another action bar, or the Instagram settings row.</string>
     <string name="piko_settings_row_title">Meloneko Settings</string>
 </resources>

@@ -56,7 +56,8 @@ public class SettingsScreenRowTest {
     public void setUp() {
         context = RuntimeEnvironment.getApplication();
         Utils.setContext(context);
-        SharedPref.setBooleanPref(Settings.SHOW_SETTINGS_SCREEN_ROW.key, true);
+        SharedPref.setBooleanPref(Settings.SHOW_SETTINGS_SCREEN_ROW.key, false);
+        SharedPref.setBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE.key, false);
     }
 
     @After
@@ -124,14 +125,22 @@ public class SettingsScreenRowTest {
     }
 
     @Test
-    public void hidesProfileButtonOnlyWhenHookedAndEnabled() {
+    public void bothTogglesDefaultToOffAndAreIndependent() {
+        assertFalse(Settings.SHOW_SETTINGS_SCREEN_ROW.defaultValue);
+        assertFalse(Settings.HIDE_SETTINGS_FROM_PROFILE.defaultValue);
+
+        assertFalse(SettingsScreenRow.isRowActive());
         assertFalse(SettingsScreenRow.isHiddenOnProfile());
 
         SettingsScreenRow.markHooked();
-        assertTrue(SettingsScreenRow.isHiddenOnProfile());
+        SharedPref.setBooleanPref(Settings.SHOW_SETTINGS_SCREEN_ROW.key, true);
+        assertTrue(SettingsScreenRow.isRowActive());
+        assertFalse(SettingsScreenRow.isHiddenOnProfile());
 
         SharedPref.setBooleanPref(Settings.SHOW_SETTINGS_SCREEN_ROW.key, false);
-        assertFalse(SettingsScreenRow.isHiddenOnProfile());
+        SharedPref.setBooleanPref(Settings.HIDE_SETTINGS_FROM_PROFILE.key, true);
+        assertFalse(SettingsScreenRow.isRowActive());
+        assertTrue(SettingsScreenRow.isHiddenOnProfile());
     }
 
     @Test

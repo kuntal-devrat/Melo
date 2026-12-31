@@ -28,7 +28,12 @@ public final class NavigationSettingsAccessPolicy {
     }
 
     static boolean hasDirectAccess(Set<Tab> requestedVisible) {
-        return hasDirectAccess(requestedVisible, actionBarsWithSettings(), SettingsScreenRow.isHiddenOnProfile());
+        return hasDirectAccess(
+                requestedVisible,
+                actionBarsWithSettings(),
+                SettingsScreenRow.isRowActive(),
+                SettingsScreenRow.isHiddenOnProfile()
+        );
     }
 
     public static boolean hasDirectAccessAfterSettingsRowChange(
@@ -38,14 +43,28 @@ public final class NavigationSettingsAccessPolicy {
         return hasDirectAccess(
                 requestedVisible,
                 actionBarsWithSettings(),
-                proposedRowOn && SettingsScreenRow.isHooked()
+                proposedRowOn && SettingsScreenRow.isHooked(),
+                SettingsScreenRow.isHiddenOnProfile()
+        );
+    }
+
+    public static boolean hasDirectAccessAfterHideFromProfileChange(
+            Set<Tab> requestedVisible,
+            boolean proposedHideFromProfile
+    ) {
+        return hasDirectAccess(
+                requestedVisible,
+                actionBarsWithSettings(),
+                SettingsScreenRow.isRowActive(),
+                proposedHideFromProfile
         );
     }
 
     private static boolean hasDirectAccess(
             Set<Tab> requestedVisible,
             Set<ActionBar> actionBarsWithSettings,
-            boolean settingsRowActive
+            boolean settingsRowActive,
+            boolean hideFromProfile
     ) {
         if (requestedVisible == null || actionBarsWithSettings == null) return false;
 
@@ -53,13 +72,14 @@ public final class NavigationSettingsAccessPolicy {
                 ? Collections.singleton(Tab.HOME)
                 : requestedVisible;
         boolean anyActionBarHasSettings = !actionBarsWithSettings.isEmpty();
+        boolean profileHasEntry = settingsRowActive
+                || (!hideFromProfile
+                && (actionBarsWithSettings.contains(ActionBar.PROFILE)
+                || !anyActionBarHasSettings));
 
         return (visible.contains(Tab.HOME)
                 && actionBarsWithSettings.contains(ActionBar.MAIN_FEED))
-                || (visible.contains(Tab.PROFILE)
-                && (settingsRowActive
-                || actionBarsWithSettings.contains(ActionBar.PROFILE)
-                || !anyActionBarHasSettings))
+                || (visible.contains(Tab.PROFILE) && profileHasEntry)
                 || (visible.contains(Tab.MESSAGES)
                 && (actionBarsWithSettings.contains(ActionBar.INBOX)
                 || actionBarsWithSettings.contains(ActionBar.CHAT)));
@@ -76,7 +96,12 @@ public final class NavigationSettingsAccessPolicy {
         if (proposedHasSettings) actionBarsWithSettings.add(changed);
         else actionBarsWithSettings.remove(changed);
 
-        return hasDirectAccess(requestedVisible, actionBarsWithSettings, SettingsScreenRow.isHiddenOnProfile());
+        return hasDirectAccess(
+                requestedVisible,
+                actionBarsWithSettings,
+                SettingsScreenRow.isRowActive(),
+                SettingsScreenRow.isHiddenOnProfile()
+        );
     }
 
     private static EnumSet<ActionBar> actionBarsWithSettings() {

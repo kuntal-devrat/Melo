@@ -335,7 +335,7 @@ public class SettingsStatus {
     public static void moreOptionsOnProfile() { moreOptionsOnProfile = true; }
     public static boolean appearanceSection(Context context) {
         return changeLikeAnimation || removeEmptyBottomSpace || glassNavigationBar || fontSection()
-                || SettingsScreenRow.isHooked()
+                || SettingsScreenRow.isHooked() || addSettings
                 || MaterialYouTheme.isAmoledAvailable() || MaterialYouTheme.isMaterialYouAvailable()
                 || canChangeAppIcon(context);
     }
