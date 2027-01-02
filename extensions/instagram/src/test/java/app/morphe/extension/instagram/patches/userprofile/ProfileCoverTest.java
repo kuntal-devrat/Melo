@@ -368,6 +368,16 @@ public class ProfileCoverTest {
         assertEquals(0, ProfileCover.computeTopBlurHeight(-10, -5, -1));
     }
 
+    @Test
+    public void topBlurExtentStopsCleanlyAboveDockedTabs() {
+        // Tabs far below header: full feather tail is kept.
+        assertEquals(324, ProfileCover.computeTopBlurExtent(96, 144, 84, 600));
+        // Tabs docked right beneath header: blur stops exactly at tabsTop (no smear over icons).
+        assertEquals(240, ProfileCover.computeTopBlurExtent(96, 144, 84, 144));
+        // Tabs partially inside tail: clamped cleanly to tabsTop.
+        assertEquals(276, ProfileCover.computeTopBlurExtent(96, 144, 84, 180));
+    }
+
     private static int countListener(ViewTreeObserver observer, String fieldName, Object target) throws Exception {
         Field field = ViewTreeObserver.class.getDeclaredField(fieldName);
         field.setAccessible(true);

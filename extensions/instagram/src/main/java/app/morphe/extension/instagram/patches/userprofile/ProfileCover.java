@@ -430,6 +430,17 @@ public final class ProfileCover {
         return Math.max(0, abovePx) + Math.max(0, barHeightPx) + Math.max(0, extraTailPx);
     }
 
+    /**
+     * Computes the visible blur extent (measured from the top of the status bar) so the blur
+     * fades cleanly above {@code tabsTopInRoot} and never smears over the profile tab icons.
+     */
+    static int computeTopBlurExtent(int abovePx, int barBottomPx, int extraTailPx, int tabsTopInRoot) {
+        int safeAbove = Math.max(0, abovePx);
+        int maxBottom = Math.max(0, barBottomPx) + Math.max(0, extraTailPx);
+        int clampedBottom = Math.min(maxBottom, tabsTopInRoot);
+        return Math.max(0, clampedBottom + safeAbove);
+    }
+
     static float topIn(@NonNull View view, @NonNull View above) {
         float top = 0f;
         for (View step = view; step != null && step != above; ) {
@@ -928,6 +939,7 @@ public final class ProfileCover {
                 topBlur = new EdgeBlurView(root.getContext(), density, true);
                 topBlur.setDark(night);
                 topBlur.setBackgroundColorBehind(night ? Color.BLACK : Color.WHITE);
+                topBlur.setFullFade(true);
                 topBlur.setAlpha(0f);
                 topBlur.setVisibility(View.INVISIBLE);
                 topBlur.setExtent(-1);
@@ -1182,6 +1194,12 @@ public final class ProfileCover {
             if (blur.getAlpha() != share) blur.setAlpha(share);
             if (share > 0f) {
                 blur.syncLook();
+                View tabs = in(appBar, TABS);
+                int tabsTop = tabs != null && tabs.isShown() && tabs.getHeight() > 0
+                        ? Math.round(topIn(tabs, root))
+                        : Integer.MAX_VALUE;
+                int extent = computeTopBlurExtent(topAbove, topBar.getBottom(), blur.getExtraTop(), tabsTop);
+                blur.setExtent(extent);
                 if (Float.isNaN(lastScrolled) || scrolled != lastScrolled) {
                     lastScrolled = scrolled;
                     blur.invalidate();
