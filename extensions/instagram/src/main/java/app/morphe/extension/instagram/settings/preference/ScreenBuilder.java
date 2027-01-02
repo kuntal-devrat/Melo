@@ -1152,6 +1152,15 @@ public class ScreenBuilder {
     }
 
     private void buildProfileSection() {
+        if (SettingsStatus.profileCover) {
+            addPreference(
+                    helper.switchPreference(
+                            str("piko_profile_cover_photo"),
+                            str("piko_profile_cover_photo_desc"),
+                            Settings.PROFILE_COVER_PHOTO
+                    )
+            );
+        }
         if (SettingsStatus.followBackIndicator) {
             addPreference(
                     helper.switchPreference(

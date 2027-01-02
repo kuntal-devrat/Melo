@@ -29,7 +29,7 @@ import app.southstar21.extension.shared.settings.Dims;
  * where something behind it changed, like {@link LiquidGlassDrawable} does for the pill.
  */
 @SuppressLint({"NewApi", "ViewConstructor"})
-final class EdgeBlurView extends View {
+public final class EdgeBlurView extends View {
     /** How far past the bar (or header) the effect fades out. */
     int extraTop;
     /** At the top of the screen: the effect is strongest at the view's top edge. */
@@ -110,12 +110,16 @@ final class EdgeBlurView extends View {
     private boolean maskEdge;
     /** The gradients were built for Thin top edge. */
     private boolean maskThin;
+    /** Ramp blur and tint smoothly across the entire band height instead of just the tail. */
+    private boolean fullFade;
+    /** The gradients were built for {@link #fullFade}. */
+    private boolean maskFullFade;
 
     EdgeBlurView(Context context, float density) {
         this(context, density, false);
     }
 
-    EdgeBlurView(Context context, float density, boolean atTop) {
+    public EdgeBlurView(Context context, float density, boolean atTop) {
         super(context);
         this.atTop = atTop;
         this.density = density;
@@ -139,8 +143,13 @@ final class EdgeBlurView extends View {
      * Reads the look again if GlassLook changed since. A cheap int compare otherwise, so it's
      * done every frame. The bottom lip has no Frost of its own; it only watches Edge only.
      */
-    void syncLook() {
+    public void syncLook() {
         if (lookVersion != GlassLook.version()) readLook();
+    }
+
+    /** How far below the bar/header this band fades out, in px. */
+    public int getExtraTop() {
+        return extraTop;
     }
 
     /** Edge only is on. Call {@link #syncLook()} first: the flag is whatever was read then. */
@@ -223,9 +232,17 @@ final class EdgeBlurView extends View {
      * For the top variant: how far down from the top edge the effect reaches, when less than the
      * view's height (a header sliding away). The gradients are scaled to it rather than rebuilt.
      */
-    void setExtent(int extent) {
+    public void setExtent(int extent) {
         if (this.extent == extent) return;
         this.extent = extent;
+        invalidate();
+    }
+
+    /** When true, ramps blur and tint smoothly across the full band height with no abrupt start. */
+    public void setFullFade(boolean fullFade) {
+        if (this.fullFade == fullFade) return;
+        this.fullFade = fullFade;
+        maskHeight = -1;
         invalidate();
     }
 
@@ -235,7 +252,7 @@ final class EdgeBlurView extends View {
     /** The color behind the recorded content (the window's), or 0 for plain black or white. */
     private int background;
 
-    void setBackgroundColorBehind(int color) {
+    public void setBackgroundColorBehind(int color) {
         background = color;
     }
 
@@ -282,7 +299,7 @@ final class EdgeBlurView extends View {
         }
     }
 
-    void setDark(boolean dark) {
+    public void setDark(boolean dark) {
         if (this.dark == dark) return;
         this.dark = dark;
         invalidate();
@@ -301,7 +318,7 @@ final class EdgeBlurView extends View {
         updateGradients(h);
         // The top variant's band can be shorter than the view: squeeze the gradients towards the
         // top edge and leave the rest of the view untouched.
-        int band = atTop && extent > 0 ? Math.min(extent, h) : h;
+        int band = atTop && extent >= 0 ? Math.min(extent, h) : h;
         bandMatrix.setScale(1f, band / (float) h);
         maskPaint.getShader().setLocalMatrix(bandMatrix);
         fadePaint.getShader().setLocalMatrix(bandMatrix);
@@ -310,10 +327,20 @@ final class EdgeBlurView extends View {
         }
         if (band <= 0) return;
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canvas.isHardwareAccelerated()) {
-            drawBlur(canvas, w, h);
+        int clipSave = band < h ? canvas.save() : -1;
+        if (clipSave >= 0) {
+            canvas.clipRect(0, 0, w, band);
         }
-        canvas.drawRect(0, 0, w, band, fadePaint);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canvas.isHardwareAccelerated()) {
+                drawBlur(canvas, w, h);
+            }
+            canvas.drawRect(0, 0, w, band, fadePaint);
+        } finally {
+            if (clipSave >= 0) {
+                canvas.restoreToCount(clipSave);
+            }
+        }
     }
 
     private void drawBlur(Canvas canvas, int w, int h) {
@@ -478,11 +505,13 @@ final class EdgeBlurView extends View {
     }
 
     private void updateGradients(int h) {
-        if (h == maskHeight && dark == maskDark && edgeLip == maskEdge && thinLip == maskThin) return;
+        if (h == maskHeight && dark == maskDark && edgeLip == maskEdge
+                && thinLip == maskThin && fullFade == maskFullFade) return;
         maskHeight = h;
         maskDark = dark;
         maskEdge = edgeLip;
         maskThin = thinLip;
+        maskFullFade = fullFade;
         if (edgeLip) {
             updateEdgeGradients(h);
             return;
@@ -491,8 +520,8 @@ final class EdgeBlurView extends View {
         float from = atTop ? h : 0;
         float to = atTop ? 0 : h;
         // At the bottom the ramp runs into the bar, whose glass covers it. A header has no glass:
-        // keep it fully blurred and ramp out only below it, over the extra band.
-        float ramp = atTop ? Math.min(0.55f, Math.max(0.05f, extraTop / (float) h)) : 0.55f;
+        // keep it fully blurred and ramp out only below it, over the extra band (or full height when fullFade).
+        float ramp = atTop ? (fullFade ? 1f : Math.min(0.55f, Math.max(0.05f, extraTop / (float) h))) : 0.55f;
         maskPaint.setShader(new LinearGradient(0, from, 0, to,
                 new int[]{Color.TRANSPARENT, Color.BLACK, Color.BLACK},
                 new float[]{0f, ramp, 1f}, Shader.TileMode.CLAMP));
@@ -506,7 +535,7 @@ final class EdgeBlurView extends View {
         }
         // The tail is the first `tail` of the gradient (from its open end); past it everything is
         // at full strength. Eased curves, so no level starts or stops with a visible line.
-        float tail = Math.min(0.7f, extraTop / (float) h);
+        float tail = fullFade ? 1f : Math.min(0.7f, extraTop / (float) h);
         if (levelMasks == null) {
             levelMasks = new Paint[TOP_RAMPS.length];
             for (int i = 0; i < levelMasks.length; i++) {
@@ -519,6 +548,11 @@ final class EdgeBlurView extends View {
                     Color.BLACK, 0, 0xFF));
         }
         maskVersion++;
+        if (fullFade) {
+            fadePaint.setShader(easedGradient(from, to, 0f, 1f, base, 0,
+                    GlassLook.alpha((dark ? 0xB0 : 0xA0) * milk)));
+            return;
+        }
         // The tint fades in over the whole tail, then keeps building up to the edge.
         int[] colors = new int[EASE_STOPS + 1];
         float[] stops = new float[EASE_STOPS + 1];
@@ -544,7 +578,8 @@ final class EdgeBlurView extends View {
         // The top lip runs over the status bar too, at full strength so the clock and icons stay
         // readable over the feed, and eases out over its own height below it. Thin top edge fades
         // across the whole 16dp lip instead (tail 1), the way it did before that cover.
-        float tail = atTop && !thinLip ? Math.min(1f, edgeBandPx() / (float) h) : 1f;
+        float tail = fullFade ? 1f
+                : atTop && !thinLip ? Math.min(1f, edgeBandPx() / (float) h) : 1f;
         int base = dark ? Color.BLACK : Color.WHITE;
         float peak = (dark ? 0xB0 : 0xA0) * EDGE_TINT_SCALE;
         if (atTop) peak *= milk;
