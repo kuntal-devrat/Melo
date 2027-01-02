@@ -146,24 +146,45 @@ public class AccountRiskWarningsTest {
 
     @Test
     public void searchResultPreferenceShowsRiskBadgeAndUnclippedWarningWithoutSettingKey() {
+        String longSummary = "Disables screenshot detection in DMs, stories, and Instants. "
+                + "Capture blocks are cleared briefly after screen open (also active with Turn on all ghost modes).";
         SettingsSearchIndex.Result riskyResult = createSearchResult(
-                "Allow long Instants",
-                "Upload videos longer than 6.5 seconds",
-                "Instants",
-                Constants.PIKO_FRAGMENT_INSTANTS,
-                Settings.INSTANTS_ALLOW_LONG_VIDEOS.key
+                "Disable screenshot detection",
+                longSummary,
+                "Ghost Mode",
+                Constants.PIKO_FRAGMENT_GHOST,
+                Settings.DISABLE_SCREENSHOT_DETECTION.key
         );
         SearchResultPreference pref = new SearchResultPreference(context, riskyResult);
         assertNull(pref.getKey());
         assertTrue(AccountRiskWarnings.isRisky(pref));
 
         View searchView = InstagramPreferenceStyle.createSearchResultView(context);
-        InstagramPreferenceStyle.bindSearchResult(pref, searchView, "Instants", null);
+        InstagramPreferenceStyle.bindSearchResult(pref, searchView, "Ghost Mode", null);
         ImageView riskIcon = searchView.findViewWithTag(InstagramPreferenceStyle.TAG_RISK_ICON);
         TextView summaryView = searchView.findViewWithTag(InstagramPreferenceStyle.TAG_SUMMARY);
+        TextView warningView = searchView.findViewWithTag(InstagramPreferenceStyle.TAG_RESULT_RISK_WARNING);
+        assertNotNull(warningView);
         assertEquals(View.VISIBLE, riskIcon.getVisibility());
-        assertEquals(4, summaryView.getMaxLines());
-        assertTrue(summaryView.getText().toString().endsWith("\n" + AccountRiskWarnings.warningText()));
+        assertEquals(2, summaryView.getMaxLines());
+        assertEquals(longSummary, summaryView.getText().toString());
+        assertEquals(View.VISIBLE, warningView.getVisibility());
+        assertEquals(AccountRiskWarnings.warningText(), warningView.getText().toString());
+        assertEquals(Integer.MAX_VALUE, warningView.getMaxLines());
+
+        // Recycled search result bound to a safe preference must hide the dedicated warning view.
+        SettingsSearchIndex.Result safeResult = createSearchResult(
+                "Hide ads",
+                "Removes sponsored items",
+                "Ads",
+                Constants.PIKO_FRAGMENT_ADS,
+                Settings.DISABLE_ADS.key
+        );
+        SearchResultPreference safePref = new SearchResultPreference(context, safeResult);
+        InstagramPreferenceStyle.bindSearchResult(safePref, searchView, "Ads", null);
+        assertEquals(View.GONE, riskIcon.getVisibility());
+        assertEquals(View.GONE, warningView.getVisibility());
+        assertEquals("Removes sponsored items", summaryView.getText().toString());
     }
 
     private static SettingsSearchIndex.Result createSearchResult(
