@@ -1110,9 +1110,12 @@ public final class ProfileCover {
 
         void frame() {
             if (!appBar.isAttachedToWindow() || !root.isShown()) return;
-            float rest = topBarOver() ? topBar.getHeight() : 0f;
+            boolean over = topBarOver();
+            float rest = over ? topBar.getHeight() : 0f;
+            float scrolled = rest - appBar.getTop();
             if (frost != null) {
-                frost.show((rest - appBar.getTop()) / (FROST_DP * density));
+                frost.setOverContent(over);
+                frost.show(scrolled / (FROST_DP * density), scrolled);
                 frost.melt(MELT_DP * density);
             }
         }

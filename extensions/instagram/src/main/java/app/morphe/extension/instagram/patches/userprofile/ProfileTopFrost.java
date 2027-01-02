@@ -35,14 +35,21 @@ import androidx.annotation.RequiresApi;
 
 /**
  * Frosted background drawn behind the profile top bar once the page scrolls beneath it.
- * On API 31+ with hardware acceleration, records sibling views below the bar into a downsampled
- * {@link RenderNode} and mirrors it upwards with a blur and subtle melt gradient. Falls back
- * cleanly to a themed solid/translucent backdrop on API 28-30 or software canvases.
+ * <p>
+ * When profile content overlaps the top bar ({@code overContent == true}), records the exact
+ * region behind the bar right-side up into a downsampled {@link RenderNode} and blurs it on
+ * the GPU (API 31+). On pushed profiles where the list starts below the top bar
+ * ({@code overContent == false}), samples a heavily blurred ambient color wash from the top edge
+ * below the bar (never vertically mirrored) under a smooth frosted scrim, so text and photos
+ * never appear inverted.
  */
 final class ProfileTopFrost extends Drawable {
-    private static final int BLUR_DP = 12;
-    private static final int DOWNSAMPLE = 4;
-    private static final long RECORD_INTERVAL_MS = 180L;
+    private static final int DIRECT_BLUR_DP = 14;
+    private static final int DIRECT_DOWNSAMPLE = 4;
+    private static final int AMBIENT_BLUR_DP = 24;
+    private static final int AMBIENT_DOWNSAMPLE = 8;
+    static final long SCROLL_RECORD_INTERVAL_MS = 32L;
+    static final long IDLE_RECORD_INTERVAL_MS = 180L;
     private static final int MAX_FAILURES = 3;
     private static final long FAILURE_BACKOFF_MS = 5_000L;
 
@@ -50,12 +57,13 @@ final class ProfileTopFrost extends Drawable {
     private final int base;
     private final Paint tint = new Paint(Paint.DITHER_FLAG);
     private final Paint solid = new Paint();
-    private final Paint meltTint = new Paint();
+    private final Paint meltTint = new Paint(Paint.DITHER_FLAG);
     private final RectF whole = new RectF();
     private final RectF past = new RectF();
 
     @Nullable private RenderNode backdrop;
     @Nullable private RenderNode meltNode;
+    private boolean nodeAmbient;
     private int meltHeight;
     private boolean recorded;
     private long recordedAt;
@@ -63,9 +71,11 @@ final class ProfileTopFrost extends Drawable {
     private float lastY;
     private float lastW;
     private float lastH;
+    private float lastScroll = Float.NaN;
     private float nodePad;
     private float nodeLeft;
     private float nodeScaleX = 1f;
+    private int nodeDownsample = DIRECT_DOWNSAMPLE;
     private int failures;
     private long backoffUntil;
 
@@ -73,10 +83,19 @@ final class ProfileTopFrost extends Drawable {
     private float melt;
     private float shows;
     private float moved;
+    private boolean overContent;
 
     ProfileTopFrost(@NonNull View bar, boolean night) {
         this.bar = bar;
         this.base = night ? 0x000000 : 0xFFFFFF;
+    }
+
+    void setOverContent(boolean overContent) {
+        if (this.overContent == overContent) return;
+        this.overContent = overContent;
+        // Recreate node with the matching downsample/blur radius on mode switch.
+        release();
+        make();
     }
 
     void melt(float meltPx) {
@@ -109,19 +128,32 @@ final class ProfileTopFrost extends Drawable {
                 bounds.right,
                 Math.max(bounds.top, bounds.bottom) + Math.max(0f, -moved - bounds.height())
         );
+        int[] tintColors = overContent
+                ? new int[]{0xAA000000 | base, 0x8A000000 | base, 0x4D000000 | base}
+                : new int[]{0xCC000000 | base, 0xB8000000 | base, 0x7A000000 | base};
         tint.setShader(new LinearGradient(
                 0f, whole.top, 0f, whole.bottom,
-                new int[]{0x99000000 | base, 0x80000000 | base, 0x40000000 | base},
-                new float[]{0f, 0.6f, 1f},
+                tintColors,
+                new float[]{0f, 0.62f, 1f},
                 Shader.TileMode.CLAMP
         ));
         past.set(whole.left, whole.bottom, whole.right, whole.bottom + Math.min(melt, whole.height()));
-        meltTint.setColor(0x40000000 | base);
+        meltTint.setShader(new LinearGradient(
+                0f, past.top, 0f, past.bottom,
+                new int[]{0x4D000000 | base, 0x1F000000 | base, base},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP
+        ));
         invalidateSelf();
     }
 
-    /** Updates visible opacity {@code share} in [0, 1] and records the area under the bar when due. */
+    /** Updates visible opacity {@code share} in [0, 1] and records backdrop when due. */
     void show(float share) {
+        show(share, Float.NaN);
+    }
+
+    /** Updates visible opacity {@code share} and scroll position to keep recordings responsive. */
+    void show(float share, float scrollOffset) {
         float nextMoved = Math.min(0f, bar.getY() - bar.getTop());
         if (this.moved != nextMoved) {
             this.moved = nextMoved;
@@ -130,15 +162,34 @@ final class ProfileTopFrost extends Drawable {
         float clamped = Math.max(0f, Math.min(1f, share));
         boolean updated = false;
         if (clamped > 0f && whole.height() > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            updated = recordUnder(SystemClock.uptimeMillis());
+            updated = recordBackdrop(SystemClock.uptimeMillis(), scrollOffset);
         }
         if (this.shows == clamped && !updated) return;
         this.shows = clamped;
         invalidateSelf();
     }
 
+    /** Returns the rect in bar coordinates to sample: directly behind when overlapping, else below. */
+    static RectF sampleRect(boolean overContent, @NonNull RectF whole) {
+        if (overContent) {
+            return new RectF(whole);
+        }
+        return new RectF(whole.left, whole.bottom, whole.right, whole.bottom + whole.height());
+    }
+
+    static boolean shouldRefresh(
+            boolean recorded,
+            boolean sameBounds,
+            boolean scrollChanged,
+            long elapsedMs
+    ) {
+        if (!recorded || !sameBounds) return true;
+        long minInterval = scrollChanged ? SCROLL_RECORD_INTERVAL_MS : IDLE_RECORD_INTERVAL_MS;
+        return elapsedMs >= minInterval;
+    }
+
     @RequiresApi(Build.VERSION_CODES.S)
-    private boolean recordUnder(long now) {
+    private boolean recordBackdrop(long now, float scrollOffset) {
         if (now < backoffUntil) return false;
         ViewParent parent = bar.getParent();
         if (!(parent instanceof ViewGroup) || whole.width() <= 0f || whole.height() <= 0f) {
@@ -154,24 +205,31 @@ final class ProfileTopFrost extends Drawable {
             return wasRecorded;
         }
 
-        RectF under = under();
-        float x = bar.getX() + under.left;
-        float y = bar.getY() + under.top;
-        float width = under.width();
-        float height = under.height();
+        RectF target = sampleRect(overContent, whole);
+        float x = bar.getX() + target.left;
+        float y = bar.getY() + target.top;
+        float width = target.width();
+        float height = target.height();
         if (width <= 0f || height <= 0f) {
             boolean wasRecorded = recorded;
             recorded = false;
             return wasRecorded;
         }
 
-        boolean same = recorded && x == lastX && y == lastY && width == lastW && height == lastH;
-        if (same && now - recordedAt < RECORD_INTERVAL_MS) return false;
+        boolean ambient = !overContent;
+        boolean sameBounds = x == lastX && y == lastY && width == lastW && height == lastH
+                && nodeAmbient == ambient;
+        boolean scrollChanged = !Float.isNaN(scrollOffset) && scrollOffset != lastScroll;
+        if (!shouldRefresh(recorded, sameBounds, scrollChanged, now - recordedAt)) {
+            return false;
+        }
 
         try {
             float density = bar.getResources().getDisplayMetrics().density;
-            float scale = 1f / DOWNSAMPLE;
-            float pad = Math.max(4f, BLUR_DP * density);
+            int downsample = ambient ? AMBIENT_DOWNSAMPLE : DIRECT_DOWNSAMPLE;
+            int blurDp = ambient ? AMBIENT_BLUR_DP : DIRECT_BLUR_DP;
+            float scale = 1f / downsample;
+            float pad = Math.max(4f, blurDp * density);
             float left = Math.max(0f, x - pad);
             float wide = Math.min(source.getWidth(), x + width + pad) - left;
             if (wide <= 0f) {
@@ -184,16 +242,19 @@ final class ProfileTopFrost extends Drawable {
             int nodeH = Math.max(1, (int) Math.ceil(tall * scale));
 
             RenderNode node = backdrop;
-            if (node == null) {
+            if (node == null || nodeAmbient != ambient) {
+                if (node != null) node.discardDisplayList();
                 node = new RenderNode("meloneko-profile-top-frost");
-                float blurPx = Math.max(1f, BLUR_DP * density * scale);
+                float blurPx = Math.max(1f, blurDp * density * scale);
                 ColorMatrix sat = new ColorMatrix();
-                sat.setSaturation(1.4f);
+                sat.setSaturation(ambient ? 1.15f : 1.35f);
                 node.setRenderEffect(RenderEffect.createChainEffect(
                         RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(sat)),
                         RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
                 ));
                 backdrop = node;
+                nodeAmbient = ambient;
+                nodeDownsample = downsample;
             }
             node.setPosition(0, 0, nodeW, nodeH);
             float top = y - pad;
@@ -221,6 +282,7 @@ final class ProfileTopFrost extends Drawable {
             lastY = y;
             lastW = width;
             lastH = height;
+            lastScroll = scrollOffset;
             recordedAt = now;
             recorded = true;
             failures = 0;
@@ -275,12 +337,9 @@ final class ProfileTopFrost extends Drawable {
         return false;
     }
 
-    private RectF under() {
-        return new RectF(whole.left, whole.bottom, whole.right, whole.bottom + whole.height());
-    }
-
     void release() {
         recorded = false;
+        lastScroll = Float.NaN;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (backdrop != null) backdrop.discardDisplayList();
             if (meltNode != null) meltNode.discardDisplayList();
@@ -301,26 +360,25 @@ final class ProfileTopFrost extends Drawable {
                 )
                 : canvas.save();
         try {
-            solid.setColor(0xFF000000 | base);
-            canvas.drawRect(whole, solid);
-
             boolean blurred = false;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && recorded && backdrop != null
                     && canvas.isHardwareAccelerated()) {
-                RectF under = under();
-                int flipped = canvas.save();
-                try {
-                    canvas.clipRect(whole);
-                    canvas.scale(1f, -1f, 0f, whole.bottom);
-                    blurred = drawBlurred(canvas, under);
-                } finally {
-                    canvas.restoreToCount(flipped);
-                }
+                // Draw right-side up — never vertically mirrored.
+                float offsetY = overContent ? 0f : -whole.height();
+                RectF srcRect = sampleRect(overContent, whole);
+                blurred = drawBlurred(canvas, srcRect, whole, offsetY);
                 if (blurred) {
                     canvas.drawRect(whole, tint);
                     if (!past.isEmpty()) {
-                        drawMelted(canvas, under);
+                        drawMelted(canvas);
                     }
+                }
+            }
+            if (!blurred) {
+                solid.setColor((overContent ? 0xD8000000 : 0xEB000000) | base);
+                canvas.drawRect(whole, solid);
+                if (!past.isEmpty()) {
+                    canvas.drawRect(past, meltTint);
                 }
             }
         } finally {
@@ -329,14 +387,19 @@ final class ProfileTopFrost extends Drawable {
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private boolean drawBlurred(@NonNull Canvas canvas, @NonNull RectF target) {
+    private boolean drawBlurred(
+            @NonNull Canvas canvas,
+            @NonNull RectF srcRect,
+            @NonNull RectF clipRect,
+            float offsetY
+    ) {
         RenderNode node = backdrop;
         if (node == null) return false;
         int saved = canvas.save();
         try {
-            canvas.clipRect(target);
-            canvas.translate(target.left + nodeLeft, target.top - nodePad);
-            canvas.scale(nodeScaleX, DOWNSAMPLE);
+            canvas.clipRect(clipRect);
+            canvas.translate(srcRect.left + nodeLeft, srcRect.top + offsetY - nodePad);
+            canvas.scale(nodeScaleX, nodeDownsample);
             canvas.drawRenderNode(node);
             return true;
         } finally {
@@ -345,7 +408,12 @@ final class ProfileTopFrost extends Drawable {
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private void drawMelted(@NonNull Canvas canvas, @NonNull RectF under) {
+    private void drawMelted(@NonNull Canvas canvas) {
+        // Soft translucent feather below the bar — no opaque solid rect inside the melt node.
+        if (!overContent) {
+            canvas.drawRect(past, meltTint);
+            return;
+        }
         int wide = Math.round(past.width());
         int tall = Math.round(past.height());
         if (wide <= 0 || tall <= 0) return;
@@ -359,8 +427,8 @@ final class ProfileTopFrost extends Drawable {
                     RenderEffect.createOffsetEffect(0f, 0f),
                     RenderEffect.createShaderEffect(new LinearGradient(
                             0f, 0f, 0f, tall,
-                            new int[]{0xFF000000, 0xD9000000, 0x59000000, 0x00000000},
-                            new float[]{0f, 0.4f, 0.75f, 1f},
+                            new int[]{0xFF000000, 0xA6000000, 0x33000000, 0x00000000},
+                            new float[]{0f, 0.35f, 0.72f, 1f},
                             Shader.TileMode.CLAMP
                     )),
                     BlendMode.DST_IN
@@ -369,8 +437,7 @@ final class ProfileTopFrost extends Drawable {
         Canvas inner = meltNode.beginRecording(wide, tall);
         try {
             inner.translate(-past.left, -past.top);
-            inner.drawRect(past, solid);
-            drawBlurred(inner, under);
+            drawBlurred(inner, whole, past, 0f);
             inner.drawRect(past, meltTint);
         } finally {
             meltNode.endRecording();
