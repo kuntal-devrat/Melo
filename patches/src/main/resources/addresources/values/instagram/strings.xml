@@ -37,6 +37,7 @@
     <string name="piko_view_live_anonymously">View live anonymously</string>
     <string name="piko_disable_typing_status">Disable typing status</string>
     <string name="piko_disable_screenshot_detection">Disable screenshot detection</string>
+    <string name="piko_disable_screenshot_detection_desc">Disables screenshot detection in DMs, stories, and Instants. Capture blocks are cleared briefly after screen open (also active with Turn on all ghost modes).</string>
     <string name="piko_view_dm_anonymously">View direct messages anonymously</string>
     <string name="piko_keep_chats_read_locally">Keep chats read locally</string>
     <string name="piko_keep_chats_read_locally_desc">Clear unread indicators on this device without sending read receipts while viewing direct messages anonymously</string>

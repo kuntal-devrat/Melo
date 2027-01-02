@@ -728,7 +728,7 @@ public class ScreenBuilder {
             addPreference(
                     helper.switchPreference(
                             str("piko_disable_screenshot_detection"),
-                            "",
+                            str("piko_disable_screenshot_detection_desc"),
                             Settings.DISABLE_SCREENSHOT_DETECTION
                     )
             );

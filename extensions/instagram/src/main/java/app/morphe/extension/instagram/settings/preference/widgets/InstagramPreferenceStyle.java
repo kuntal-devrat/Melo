@@ -54,6 +54,7 @@ public final class InstagramPreferenceStyle {
     private static final String TAG_TITLE = "piko_instagram_pref_title";
     public static final String TAG_RISK_ICON = "piko_instagram_pref_risk_icon";
     public static final String TAG_SUMMARY = "piko_instagram_pref_summary";
+    public static final String TAG_RESULT_RISK_WARNING = "piko_instagram_search_result_risk_warning";
     private static final String TAG_TEXT_COLUMN = "piko_instagram_pref_text_column";
     private static final String TAG_RESULT_CATEGORY = "piko_instagram_search_result_category";
     private static final String TAG_RESULT_CATEGORY_ROW = "piko_instagram_search_result_category_row";
@@ -339,6 +340,18 @@ public final class InstagramPreferenceStyle {
 
         LinearLayout textColumn = view.findViewWithTag(TAG_TEXT_COLUMN);
         if (textColumn != null) {
+            TextView riskWarning = new TextView(context);
+            riskWarning.setTag(TAG_RESULT_RISK_WARNING);
+            riskWarning.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            riskWarning.setIncludeFontPadding(false);
+            riskWarning.setLineSpacing(dp(context, 2), 1.0f);
+            alignTextToLocaleStart(riskWarning);
+            riskWarning.setVisibility(View.GONE);
+            textColumn.addView(riskWarning, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            ));
+
             LinearLayout categoryRow = new LinearLayout(context);
             categoryRow.setTag(TAG_RESULT_CATEGORY_ROW);
             categoryRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -573,14 +586,41 @@ public final class InstagramPreferenceStyle {
 
         Context context = view.getContext();
         TextView description = view.findViewWithTag(TAG_SUMMARY);
-        if (description != null) {
-            description.setMaxLines(AccountRiskWarnings.isRisky(preference) ? 4 : 2);
+        TextView riskWarning = view.findViewWithTag(TAG_RESULT_RISK_WARNING);
+        boolean risky = AccountRiskWarnings.isRisky(preference);
+        boolean enabled = preference.isEnabled();
+        boolean hasDescription;
+        boolean hasRiskWarning = false;
+
+        if (risky && riskWarning != null) {
+            CharSequence plainSummary = preference.getSummary();
+            hasDescription = !TextUtils.isEmpty(plainSummary);
+            if (description != null) {
+                description.setMaxLines(2);
+                description.setText(hasDescription ? plainSummary : "");
+                description.setVisibility(hasDescription ? View.VISIBLE : View.GONE);
+            }
+            riskWarning.setText(AccountRiskWarnings.warningText());
+            riskWarning.setTextColor(AccountRiskWarnings.warningColor(UI.isDarkMode(), enabled));
+            riskWarning.setEnabled(enabled);
+            riskWarning.setPadding(0, hasDescription ? dp(context, 2) : dp(context, 4), 0, 0);
+            riskWarning.setVisibility(View.VISIBLE);
+            hasRiskWarning = true;
+        } else {
+            if (description != null) {
+                description.setMaxLines(risky ? 4 : 2);
+            }
+            hasDescription = description != null
+                    && description.getVisibility() == View.VISIBLE;
+            if (riskWarning != null) {
+                riskWarning.setText("");
+                riskWarning.setVisibility(View.GONE);
+            }
         }
+
         View categoryRow = view.findViewWithTag(TAG_RESULT_CATEGORY_ROW);
         ImageView categoryIcon = view.findViewWithTag(TAG_RESULT_CATEGORY_ICON);
         TextView category = view.findViewWithTag(TAG_RESULT_CATEGORY);
-        boolean hasDescription = description != null
-                && description.getVisibility() == View.VISIBLE;
         boolean hasCategory = !TextUtils.isEmpty(categoryText);
         boolean hasCategoryIcon = hasCategory
                 && !TextUtils.isEmpty(categoryIconResourceName);
@@ -589,7 +629,7 @@ public final class InstagramPreferenceStyle {
             categoryRow.setVisibility(hasCategory ? View.VISIBLE : View.GONE);
             categoryRow.setPaddingRelative(
                     0,
-                    dp(context, hasDescription ? 4 : 0),
+                    dp(context, (hasDescription || hasRiskWarning) ? 4 : 0),
                     0,
                     0
             );
@@ -604,14 +644,14 @@ public final class InstagramPreferenceStyle {
 
         if (category != null) {
             category.setText(hasCategory ? categoryText : "");
-            category.setTextColor(preference.isEnabled()
+            category.setTextColor(enabled
                     ? secondaryTextColor()
                     : disabledTextColor());
-            category.setEnabled(preference.isEnabled());
+            category.setEnabled(enabled);
         }
 
         if (view instanceof PreferenceRow) {
-            ((PreferenceRow) view).setHasSummary(hasDescription || hasCategory);
+            ((PreferenceRow) view).setHasSummary(hasDescription || hasRiskWarning || hasCategory);
         }
     }
 
