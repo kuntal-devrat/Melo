@@ -13,6 +13,7 @@ import app.morphe.extension.instagram.patches.dm.HiddenChats;
 import app.morphe.extension.instagram.patches.navigation.GlassNavigationBar;
 import app.morphe.extension.instagram.patches.story.StoryViewerUiRefresh;
 import app.morphe.extension.instagram.patches.navigation.NavigationBarPatch;
+import app.morphe.extension.instagram.patches.userprofile.ProfileCover;
 import app.morphe.extension.instagram.theme.MaterialYouTheme;
 import java.util.TreeMap;
 import static app.morphe.extension.instagram.utils.IgStr.str;
@@ -332,6 +333,12 @@ public class SettingsStatus {
     public static void moreOptionsOnPost() { moreOptionsOnPost = true; }
     public static boolean moreOptionsOnProfile = false;
     public static void moreOptionsOnProfile() { moreOptionsOnProfile = true; }
+    public static boolean profileCover = false;
+    public static void profileCover() {
+        if (profileCover) return;
+        profileCover = true;
+        ProfileCover.register();
+    }
     public static boolean appearanceSection(Context context) {
         return changeLikeAnimation || removeEmptyBottomSpace || glassNavigationBar || fontSection()
                 || addSettings
@@ -339,7 +346,7 @@ public class SettingsStatus {
                 || canChangeAppIcon(context);
     }
     public static boolean profileSection() {
-        return followBackIndicator || followListNonFollowerBadge;
+        return followBackIndicator || followListNonFollowerBadge || profileCover;
     }
     public static boolean postsSection() {
         return moreOptionsOnPost || improveImageViewing || copyCommentButton || commentTapNoReply || roundedPostCorners || carouselPeek;
@@ -469,6 +476,7 @@ public class SettingsStatus {
         FLAGS.put(str("piko_carousel_peek"),SettingsStatus.carouselPeek);
         FLAGS.put(str("piko_view_story_mentions"),SettingsStatus.viewStoryMentions);
         FLAGS.put(str("piko_follow_back_indicator"),SettingsStatus.followBackIndicator);
+        FLAGS.put(str("piko_profile_cover_photo"), SettingsStatus.profileCover);
         FLAGS.put(str("piko_disable_discover_people"),SettingsStatus.disableDiscoverPeople);
         FLAGS.put(str("piko_customise_story_ring_size"),SettingsStatus.customiseStoryRingSize);
 

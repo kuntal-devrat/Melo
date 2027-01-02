@@ -1034,4 +1034,6 @@
     <string name="piko_rounded_corner_radius_desc">Choose how rounded the corners should look</string>
     <string name="piko_hide_settings_from_profile">Hide Meloneko settings from profile</string>
     <string name="piko_hide_settings_from_profile_desc">Hides the Meloneko Settings button and icon from your profile. You can still open settings from the app icon shortcut or another action bar.</string>
+    <string name="piko_profile_cover_photo">Cover photo on profiles</string>
+    <string name="piko_profile_cover_photo_desc">Shows the first grid photo as a cover banner behind the profile header, with a blurred avatar fallback, bold name, single-line counts, and pill buttons.</string>
 </resources>
