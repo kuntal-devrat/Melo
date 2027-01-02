@@ -378,6 +378,46 @@ public class ProfileCoverTest {
         assertEquals(276, ProfileCover.computeTopBlurExtent(96, 144, 84, 180));
     }
 
+    @Test
+    public void pillColorsMaintainHighContrastInLightAndDarkModes() {
+        // Dark mode: solid white pill w/ dark ink; secondary dark frosted pill w/ white ink.
+        assertEquals(0xFFFFFFFF, ProfileCover.pillFillColor(true, true));
+        assertEquals(0xFF0C1014, ProfileCover.pillInkColor(true, true));
+        assertEquals(0xB31C1E21, ProfileCover.pillFillColor(false, true));
+        assertEquals(0xFFFFFFFF, ProfileCover.pillInkColor(false, true));
+        assertEquals(0x40FFFFFF, ProfileCover.pillStrokeColor(false, true));
+
+        // Light mode: solid dark pill w/ white ink; secondary light frosted pill w/ dark ink.
+        assertEquals(0xFF0C1014, ProfileCover.pillFillColor(true, false));
+        assertEquals(0xFFFFFFFF, ProfileCover.pillInkColor(true, false));
+        assertEquals(0xD9F0F2F5, ProfileCover.pillFillColor(false, false));
+        assertEquals(0xFF0C1014, ProfileCover.pillInkColor(false, false));
+        assertEquals(0x2E000000, ProfileCover.pillStrokeColor(false, false));
+
+        // IgdsButton secondary pills must never use invisible TRANSPARENT_ON_* styles.
+        assertEquals("ALWAYS_WHITE", ProfileCover.igdsPillStyle(true, true));
+        assertEquals("PRIMARY", ProfileCover.igdsPillStyle(true, false));
+        assertEquals("SECONDARY", ProfileCover.igdsPillStyle(false, true));
+        assertEquals("SECONDARY", ProfileCover.igdsPillStyle(false, false));
+    }
+
+    @Test
+    public void coverScrimProtectsTopBarAndButtonsInBothThemes() {
+        int[] darkScrim = ProfileCoverPhoto.scrimColors(0x000000);
+        int[] lightScrim = ProfileCoverPhoto.scrimColors(0xFFFFFF);
+        assertEquals(6, darkScrim.length);
+        assertEquals(6, lightScrim.length);
+        // Top bar zone (stop 1) has >= 45% opacity in both themes.
+        assertTrue((darkScrim[1] >>> 24) >= 0x73);
+        assertTrue((lightScrim[1] >>> 24) >= 0x73);
+        // Lower header / action buttons zone (stop 4) has >= 70% opacity in both themes.
+        assertTrue((darkScrim[4] >>> 24) >= 0xB3);
+        assertTrue((lightScrim[4] >>> 24) >= 0xB3);
+        // Bottom edge fades completely to transparent over the page background.
+        assertEquals(0, darkScrim[5] >>> 24);
+        assertEquals(0, lightScrim[5] >>> 24);
+    }
+
     private static int countListener(ViewTreeObserver observer, String fieldName, Object target) throws Exception {
         Field field = ViewTreeObserver.class.getDeclaredField(fieldName);
         field.setAccessible(true);

@@ -14,8 +14,10 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Outline;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -48,7 +50,6 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 import app.morphe.extension.crimera.sharedPreference.SharedPref;
-import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
@@ -458,11 +459,54 @@ public final class ProfileCover {
 
     static boolean isDarkMode(@NonNull View view) {
         try {
-            return UI.isDarkMode();
+            Context ctx = view.getContext();
+            int attrId = ResourceUtils.getAttrIdentifier("igds_color_primary_background");
+            if (ctx != null && attrId != 0) {
+                TypedValue value = new TypedValue();
+                if (ctx.getTheme().resolveAttribute(attrId, value, true)) {
+                    int color = 0;
+                    if (value.resourceId != 0) {
+                        color = ctx.getColor(value.resourceId);
+                    } else if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                            && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                        color = value.data;
+                    }
+                    if (Color.alpha(color) > 0) {
+                        return Color.luminance(color) < 0.5f;
+                    }
+                }
+            }
         } catch (Throwable ignored) {
-            int mode = view.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            return mode == Configuration.UI_MODE_NIGHT_YES;
         }
+        return isDarkModeFromConfig(
+                view.getResources() == null ? null : view.getResources().getConfiguration());
+    }
+
+    static boolean isDarkModeFromConfig(@Nullable Configuration config) {
+        if (config == null) return false;
+        return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    static int pillFillColor(boolean solid, boolean night) {
+        if (solid) {
+            return night ? Color.WHITE : 0xFF0C1014;
+        }
+        return night ? 0xB31C1E21 : 0xD9F0F2F5;
+    }
+
+    static int pillStrokeColor(boolean solid, boolean night) {
+        if (solid) return Color.TRANSPARENT;
+        return night ? 0x40FFFFFF : 0x2E000000;
+    }
+
+    static int pillInkColor(boolean solid, boolean night) {
+        return solid == night ? 0xFF0C1014 : Color.WHITE;
+    }
+
+    @NonNull
+    static String igdsPillStyle(boolean solid, boolean night) {
+        if (!solid) return "SECONDARY";
+        return night ? "ALWAYS_WHITE" : "PRIMARY";
     }
 
     /** Tracks and styles one profile screen instance. */
@@ -859,14 +903,9 @@ public final class ProfileCover {
         }
 
         private void pill(@NonNull View button, boolean solid) {
-            int ink = solid == night ? Color.BLACK : Color.WHITE;
+            int ink = pillInkColor(solid, night);
             if (IGDS_BUTTON.equals(button.getClass().getName())) {
-                Object style = applyIgdsStyle(
-                        button,
-                        solid
-                                ? (night ? "ALWAYS_WHITE" : "PRIMARY")
-                                : (night ? "TRANSPARENT_ON_DARK_COLOR" : "TRANSPARENT_ON_LIGHT_COLOR")
-                );
+                Object style = applyIgdsStyle(button, igdsPillStyle(solid, night));
                 ViewOutlineProvider outline = button.getOutlineProvider();
                 boolean cut = button.getClipToOutline();
                 undo.putIfAbsent(button, () -> {
@@ -878,7 +917,10 @@ public final class ProfileCover {
                 if (!button.getClipToOutline()) button.setClipToOutline(true);
                 return;
             }
-            if (!(button.getBackground() instanceof Pill) || ((Pill) button.getBackground()).solid != solid) {
+            Drawable currentBg = button.getBackground();
+            if (!(currentBg instanceof Pill)
+                    || ((Pill) currentBg).solid != solid
+                    || ((Pill) currentBg).night != night) {
                 Drawable own = button.getBackground();
                 List<Runnable> restore = new ArrayList<>();
                 restore.add(() -> button.setBackground(own));
@@ -887,8 +929,25 @@ public final class ProfileCover {
                 while (!pending.isEmpty()) {
                     View next = pending.poll();
                     if (next instanceof TextView) {
-                        ColorStateList color = ((TextView) next).getTextColors();
-                        restore.add(() -> ((TextView) next).setTextColor(color));
+                        TextView tv = (TextView) next;
+                        ColorStateList color = tv.getTextColors();
+                        ColorStateList compoundTint = tv.getCompoundDrawableTintList();
+                        restore.add(() -> {
+                            tv.setTextColor(color);
+                            tv.setCompoundDrawableTintList(compoundTint);
+                        });
+                    } else if (next instanceof ImageView) {
+                        ImageView iv = (ImageView) next;
+                        ColorStateList imageTint = iv.getImageTintList();
+                        ColorFilter colorFilter = iv.getColorFilter();
+                        restore.add(() -> {
+                            iv.setImageTintList(imageTint);
+                            if (colorFilter != null) {
+                                iv.setColorFilter(colorFilter);
+                            } else {
+                                iv.clearColorFilter();
+                            }
+                        });
                     }
                     if (next instanceof ViewGroup) {
                         ViewGroup group = (ViewGroup) next;
@@ -903,12 +962,33 @@ public final class ProfileCover {
                 });
                 button.setBackground(new Pill(solid, night, density));
             }
+            ColorStateList inkList = ColorStateList.valueOf(ink);
             ArrayDeque<View> pending = new ArrayDeque<>();
             pending.add(button);
             while (!pending.isEmpty()) {
                 View next = pending.poll();
-                if (next instanceof TextView && ((TextView) next).getCurrentTextColor() != ink) {
-                    ((TextView) next).setTextColor(ink);
+                if (next instanceof TextView) {
+                    TextView tv = (TextView) next;
+                    if (tv.getCurrentTextColor() != ink) {
+                        tv.setTextColor(ink);
+                    }
+                    if (hasTintableCompoundDrawable(tv)
+                            && (tv.getCompoundDrawableTintList() == null
+                            || tv.getCompoundDrawableTintList().getDefaultColor() != ink)) {
+                        tv.setCompoundDrawableTintList(inkList);
+                    }
+                } else if (next instanceof ImageView) {
+                    ImageView iv = (ImageView) next;
+                    Drawable drawable = iv.getDrawable();
+                    if (drawable != null && !(drawable instanceof BitmapDrawable)) {
+                        if (iv.getImageTintList() == null
+                                || iv.getImageTintList().getDefaultColor() != ink) {
+                            iv.setImageTintList(inkList);
+                        }
+                        if (iv.getColorFilter() != null) {
+                            iv.clearColorFilter();
+                        }
+                    }
                 }
                 if (next instanceof ViewGroup) {
                     ViewGroup group = (ViewGroup) next;
@@ -918,6 +998,16 @@ public final class ProfileCover {
                     }
                 }
             }
+        }
+
+        private static boolean hasTintableCompoundDrawable(@NonNull TextView tv) {
+            for (Drawable d : tv.getCompoundDrawablesRelative()) {
+                if (d != null && !(d instanceof BitmapDrawable)) return true;
+            }
+            for (Drawable d : tv.getCompoundDrawables()) {
+                if (d != null && !(d instanceof BitmapDrawable)) return true;
+            }
+            return false;
         }
 
         private void place() {
@@ -1308,15 +1398,16 @@ public final class ProfileCover {
 
     private static final class Pill extends GradientDrawable {
         final boolean solid;
+        final boolean night;
 
         Pill(boolean solid, boolean night, float density) {
             this.solid = solid;
+            this.night = night;
             setCornerRadius(100f * density);
-            if (solid) {
-                setColor(night ? Color.WHITE : 0xFF0C1014);
-            } else {
-                setColor(night ? 0x33FFFFFF : 0x1F000000);
-                setStroke(Math.max(1, Math.round(density * 0.7f)), night ? 0x33FFFFFF : 0x14000000);
+            setColor(pillFillColor(solid, night));
+            int stroke = pillStrokeColor(solid, night);
+            if (stroke != Color.TRANSPARENT) {
+                setStroke(Math.max(1, Math.round(density * 0.75f)), stroke);
             }
         }
     }

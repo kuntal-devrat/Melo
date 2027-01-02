@@ -98,20 +98,26 @@ final class ProfileCoverPhoto extends Drawable {
         if (place.width() <= 0f || place.height() <= 0f) return;
         now.setShader(bitmap == null ? null : fading(bitmap));
         before.setShader(last == null ? null : fading(last));
-        // Darker under the status bar, clear where the photo breathes, darker again behind text.
+        // Stronger scrim behind the status bar / top bar icons and lower text/action buttons,
+        // while keeping the middle clear so the cover photo breathes in both light and dark modes.
         shade.setShader(new LinearGradient(
                 0f, place.top, 0f, place.bottom,
-                new int[]{
-                        0x80000000 | base,
-                        0x26000000 | base,
-                        0x1A000000 | base,
-                        0x80000000 | base,
-                        0x8C000000 | base,
-                        base
-                },
-                new float[]{0f, 0.2f, 0.36f, 0.6f, 0.85f, 1f},
+                scrimColors(base),
+                new float[]{0f, 0.18f, 0.36f, 0.6f, 0.85f, 1f},
                 Shader.TileMode.CLAMP
         ));
+    }
+
+    static int[] scrimColors(int base) {
+        int rgb = base & 0x00FFFFFF;
+        return new int[]{
+                0xB3000000 | rgb,
+                0x73000000 | rgb,
+                0x26000000 | rgb,
+                0x99000000 | rgb,
+                0xB3000000 | rgb,
+                rgb
+        };
     }
 
     private Shader fading(@NonNull Bitmap photo) {
