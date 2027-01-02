@@ -323,8 +323,18 @@ public final class ProfileCover {
                         again |= page.dress();
                     }
                 }
-                for (Page page : new ArrayList<>(PAGES.values())) {
-                    if (page != null && page.owner.get() == owner) {
+                for (Map.Entry<View, Page> entry : new ArrayList<>(PAGES.entrySet())) {
+                    Page page = entry.getValue();
+                    if (page == null) {
+                        PAGES.remove(entry.getKey());
+                        continue;
+                    }
+                    if (!page.appBar.isAttachedToWindow()) {
+                        page.takeOff();
+                        PAGES.remove(entry.getKey());
+                        continue;
+                    }
+                    if (page.owner.get() == owner) {
                         page.frame();
                     }
                 }
@@ -454,14 +464,17 @@ public final class ProfileCover {
         private final Map<Object, Runnable> undo = new LinkedHashMap<>();
         @Nullable private ProfileCoverPhoto photo;
         @Nullable private ProfileTopFrost frost;
-        private int[] last = new int[0];
-        private boolean avatarUsed;
-        private boolean copying;
-        private boolean settled;
+        int[] lastTileSample = new int[0];
+        int[] capturedTileSample = new int[0];
+        int[] lastAvatarSample = new int[0];
+        boolean tileCaptured;
+        boolean avatarUsed;
+        boolean copying;
+        boolean giveUp;
         private long lookFrom;
         private long lookedAt;
         private boolean sawTile;
-        private int failures;
+        int failures;
         private final Runnable lookAgain = this::lookForPhoto;
 
         private Page(
@@ -690,7 +703,8 @@ public final class ProfileCover {
                         both.getOrientation(), both.getGravity(),
                         place == null ? 0 : place.width,
                         wordPlace.getMarginStart(), valuePlace.getMarginStart(),
-                        value.getPaddingLeft(), word.getPaddingLeft(),
+                        value.getPaddingLeft(), value.getPaddingRight(),
+                        word.getPaddingLeft(), word.getPaddingRight(),
                         both.getPaddingLeft(), both.getPaddingRight(),
                         valuePlace.width, wordPlace.width
                 };
@@ -698,6 +712,8 @@ public final class ProfileCover {
                 float weight = place == null ? 0f : place.weight;
                 float valueSize = value.getTextSize();
                 float wordSize = word.getTextSize();
+                AutoSizeState valueAutoSize = AutoSizeState.capture(value);
+                AutoSizeState wordAutoSize = AutoSizeState.capture(word);
                 undo.computeIfAbsent(both, k -> () -> {
                     both.setOrientation(own[0]);
                     both.setGravity(own[1]);
@@ -705,17 +721,21 @@ public final class ProfileCover {
                         place.width = own[2];
                         place.weight = weight;
                     }
-                    valuePlace.width = own[9];
-                    wordPlace.width = own[10];
+                    valuePlace.width = own[11];
+                    wordPlace.width = own[12];
                     valuePlace.weight = weights[0];
                     wordPlace.weight = weights[1];
                     wordPlace.setMarginStart(own[3]);
                     valuePlace.setMarginStart(own[4]);
-                    both.setPadding(own[7], both.getPaddingTop(), own[8], both.getPaddingBottom());
-                    value.setPadding(own[5], value.getPaddingTop(), value.getPaddingRight(), value.getPaddingBottom());
-                    word.setPadding(own[6], word.getPaddingTop(), word.getPaddingRight(), word.getPaddingBottom());
+                    both.setPadding(own[9], both.getPaddingTop(), own[10], both.getPaddingBottom());
+                    value.setPadding(own[5], value.getPaddingTop(), own[6], value.getPaddingBottom());
+                    word.setPadding(own[7], word.getPaddingTop(), own[8], word.getPaddingBottom());
+                    value.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+                    word.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
                     value.setTextSize(TypedValue.COMPLEX_UNIT_PX, valueSize);
                     word.setTextSize(TypedValue.COMPLEX_UNIT_PX, wordSize);
+                    valueAutoSize.restore(value);
+                    wordAutoSize.restore(word);
                     both.requestLayout();
                 });
                 both.setOrientation(LinearLayout.HORIZONTAL);
@@ -898,34 +918,58 @@ public final class ProfileCover {
         private void lookForPhoto() {
             try {
                 appBar.removeCallbacks(lookAgain);
-                if (photo == null || copying || settled || !appBar.isAttachedToWindow()) return;
+                if (photo == null || copying || giveUp || !appBar.isAttachedToWindow()) return;
                 long now = SystemClock.uptimeMillis();
                 if (now - lookedAt < SETTLED_MS - 20L) {
-                    lookLater();
+                    if (!tileCaptured) lookLater();
                     return;
                 }
                 lookedAt = now;
                 ImageView tile = firstTile();
                 if (lookFrom == 0L || (tile != null && !sawTile)) lookFrom = now;
                 sawTile |= tile != null;
-                if (tile == null && avatarUsed) {
-                    lookLater();
+                if (tile != null) {
+                    sampleTile(tile);
                     return;
                 }
-                View avatarView = in(row, AVATAR);
-                ImageView from = tile != null ? tile : (avatarView instanceof ImageView ? (ImageView) avatarView : null);
-                if (from == null || from.getWidth() <= 0 || from.getHeight() <= 0) return;
-                copying = true;
-                final boolean isTile = tile != null;
-                int smallHeight = Math.max(1, Math.round(SMALL * from.getHeight() / (float) from.getWidth()));
-                ProfileCoverPhoto.copy(from, SMALL, smallHeight, small -> {
-                    copying = false;
-                    if (photo != null) looked(from, isTile, small);
-                });
+                if (tileCaptured) return;
+                if (!avatarUsed) {
+                    sampleAvatar();
+                } else {
+                    lookLater();
+                }
             } catch (Throwable t) {
-                settled = true;
+                copying = false;
+                giveUp = true;
                 Logger.printException(() -> "ProfileCover lookForPhoto failed", t);
             }
+        }
+
+        private void sampleTile(@NonNull ImageView tile) {
+            if (tile.getWidth() <= 0 || tile.getHeight() <= 0) {
+                if (!tileCaptured && !avatarUsed) sampleAvatar();
+                else if (!tileCaptured) lookLater();
+                return;
+            }
+            copying = true;
+            int smallHeight = Math.max(1, Math.round(SMALL * tile.getHeight() / (float) tile.getWidth()));
+            ProfileCoverPhoto.copy(tile, SMALL, smallHeight, small -> onTileSampled(tile, small));
+        }
+
+        private void sampleAvatar() {
+            View avatarView = in(row, AVATAR);
+            if (!(avatarView instanceof ImageView) || avatarView.getWidth() <= 0 || avatarView.getHeight() <= 0) {
+                lookLater();
+                return;
+            }
+            ImageView avatar = (ImageView) avatarView;
+            copying = true;
+            int smallHeight = Math.max(1, Math.round(SMALL * avatar.getHeight() / (float) avatar.getWidth()));
+            ProfileCoverPhoto.copy(avatar, SMALL, smallHeight, small -> {
+                copying = false;
+                if (photo == null) return;
+                onAvatarSampled(small);
+            });
         }
 
         private void lookLater() {
@@ -934,10 +978,16 @@ public final class ProfileCover {
             }
         }
 
-        private void looked(@NonNull ImageView from, boolean tile, @Nullable Bitmap small) {
+        void onTileSampled(@NonNull ImageView tile, @Nullable Bitmap small) {
+            if (photo == null) {
+                copying = false;
+                return;
+            }
             if (small == null) {
-                if (++failures >= MOST_FAILURES) settled = true;
-                else lookLater();
+                copying = false;
+                if (!tileCaptured) {
+                    recordFailure();
+                }
                 return;
             }
             int w = small.getWidth();
@@ -945,37 +995,99 @@ public final class ProfileCover {
             int[] pixels = new int[w * h];
             small.getPixels(pixels, 0, w, 0, 0, w, h);
             boolean loaded = !ProfileCoverPhoto.flat(pixels);
-            boolean same = last.length == pixels.length && ProfileCoverPhoto.difference(last, pixels) < pixels.length;
-            last = pixels;
-            if (!loaded || !same) {
+
+            if (tileCaptured) {
+                copying = false;
+                if (loaded && ProfileCoverPhoto.difference(capturedTileSample, pixels) >= pixels.length) {
+                    // Grid refreshed or app bar reused for another account: re-settle and recapture.
+                    tileCaptured = false;
+                    lastTileSample = pixels;
+                    failures = 0;
+                    lookFrom = SystemClock.uptimeMillis();
+                    lookLater();
+                }
+                return;
+            }
+
+            if (!loaded) {
+                copying = false;
+                if (!avatarUsed) {
+                    sampleAvatar();
+                } else {
+                    lookLater();
+                }
+                return;
+            }
+
+            boolean same = lastTileSample.length == pixels.length
+                    && ProfileCoverPhoto.difference(lastTileSample, pixels) < pixels.length;
+            lastTileSample = pixels;
+            if (!same) {
+                copying = false;
                 lookLater();
                 return;
             }
-            if (!tile) {
-                if (!avatarUsed) {
-                    avatarUsed = true;
-                    int[] soft = pixels.clone();
-                    for (int i = 0; i < 3; i++) {
-                        ProfileCoverPhoto.blur(soft, w, h, 4);
-                    }
-                    if (photo != null) {
-                        photo.show(Bitmap.createBitmap(soft, w, h, Bitmap.Config.ARGB_8888));
-                        appBar.invalidate();
+
+            if (tile.getWidth() <= 0 || tile.getHeight() <= 0) {
+                copying = false;
+                recordFailure();
+                return;
+            }
+            Drawable drawable = tile.getDrawable();
+            int wide = Math.max(LARGE, Math.min(LARGEST, drawable == null ? 0 : drawable.getIntrinsicWidth()));
+            int tall = Math.max(1, Math.round(wide * tile.getHeight() / (float) tile.getWidth()));
+            // Keep copying = true until the large capture finishes; only commit tileCaptured on success.
+            ProfileCoverPhoto.copy(tile, wide, tall, large -> onLargeTileCaptured(pixels, large));
+        }
+
+        void onLargeTileCaptured(@NonNull int[] samplePixels, @Nullable Bitmap large) {
+            copying = false;
+            if (photo == null) return;
+            if (large == null) {
+                recordFailure();
+                return;
+            }
+            failures = 0;
+            tileCaptured = true;
+            capturedTileSample = samplePixels;
+            photo.show(large);
+            appBar.invalidate();
+        }
+
+        void onAvatarSampled(@Nullable Bitmap small) {
+            if (small != null) {
+                int w = small.getWidth();
+                int h = small.getHeight();
+                int[] pixels = new int[w * h];
+                small.getPixels(pixels, 0, w, 0, 0, w, h);
+                if (!ProfileCoverPhoto.flat(pixels)) {
+                    boolean same = lastAvatarSample.length == pixels.length
+                            && ProfileCoverPhoto.difference(lastAvatarSample, pixels) < pixels.length;
+                    lastAvatarSample = pixels;
+                    if (same && !avatarUsed) {
+                        avatarUsed = true;
+                        int[] soft = pixels.clone();
+                        for (int i = 0; i < 3; i++) {
+                            ProfileCoverPhoto.blur(soft, w, h, 4);
+                        }
+                        if (photo != null) {
+                            photo.show(Bitmap.createBitmap(soft, w, h, Bitmap.Config.ARGB_8888));
+                            appBar.invalidate();
+                        }
                     }
                 }
-                lookLater();
-                return;
             }
-            settled = true;
-            if (from.getWidth() <= 0 || from.getHeight() <= 0) return;
-            Drawable drawable = from.getDrawable();
-            int wide = Math.max(LARGE, Math.min(LARGEST, drawable == null ? 0 : drawable.getIntrinsicWidth()));
-            int tall = Math.max(1, Math.round(wide * from.getHeight() / (float) from.getWidth()));
-            ProfileCoverPhoto.copy(from, wide, tall, large -> {
-                if (photo == null || large == null) return;
-                photo.show(large);
-                appBar.invalidate();
-            });
+            if (!tileCaptured) {
+                lookLater();
+            }
+        }
+
+        private void recordFailure() {
+            if (++failures >= MOST_FAILURES) {
+                giveUp = true;
+            } else {
+                lookLater();
+            }
         }
 
         @Nullable
@@ -1015,8 +1127,12 @@ public final class ProfileCover {
             if (frost != null) frost.release();
             photo = null;
             frost = null;
-            last = new int[0];
-            settled = false;
+            lastTileSample = new int[0];
+            capturedTileSample = new int[0];
+            lastAvatarSample = new int[0];
+            tileCaptured = false;
+            copying = false;
+            giveUp = false;
             lookFrom = 0L;
             lookedAt = 0L;
             sawTile = false;
@@ -1047,6 +1163,48 @@ public final class ProfileCover {
         try {
             button.getClass().getMethod("setStyle", ((Enum<?>) style).getDeclaringClass()).invoke(button, style);
         } catch (ReflectiveOperationException ignored) {
+        }
+    }
+
+    static final class AutoSizeState {
+        final int type;
+        final int min;
+        final int max;
+        final int step;
+        final int[] presets;
+
+        private AutoSizeState(int type, int min, int max, int step, int[] presets) {
+            this.type = type;
+            this.min = min;
+            this.max = max;
+            this.step = step;
+            this.presets = presets;
+        }
+
+        static AutoSizeState capture(@NonNull TextView view) {
+            int type = view.getAutoSizeTextType();
+            if (type != TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM) {
+                return new AutoSizeState(type, -1, -1, -1, null);
+            }
+            int min = view.getAutoSizeMinTextSize();
+            int max = view.getAutoSizeMaxTextSize();
+            int step = view.getAutoSizeStepGranularity();
+            int[] presets = view.getAutoSizeTextAvailableSizes();
+            return new AutoSizeState(type, min, max, step, presets == null ? null : presets.clone());
+        }
+
+        void restore(@NonNull TextView view) {
+            if (type != TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM) return;
+            try {
+                if (min > 0 && max > min && step > 0) {
+                    view.setAutoSizeTextTypeUniformWithConfiguration(
+                            min, max, step, TypedValue.COMPLEX_UNIT_PX);
+                } else if (presets != null && presets.length > 0) {
+                    view.setAutoSizeTextTypeUniformWithPresetSizes(
+                            presets, TypedValue.COMPLEX_UNIT_PX);
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
         }
     }
 
