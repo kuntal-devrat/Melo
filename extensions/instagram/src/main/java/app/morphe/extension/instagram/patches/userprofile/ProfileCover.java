@@ -54,6 +54,7 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.Utils;
+import app.southstar21.extension.instagram.liquidglass.EdgeBlurView;
 
 /**
  * Adds a modern cover photo header on Instagram profiles using the first post's grid photo
@@ -424,6 +425,11 @@ public final class ProfileCover {
         return 31 * shape + (config.uiMode & Configuration.UI_MODE_NIGHT_MASK);
     }
 
+    /** Computes the total height of the top EdgeBlurView spanning status bar, header, and feather tail. */
+    static int computeTopBlurHeight(int abovePx, int barHeightPx, int extraTailPx) {
+        return Math.max(0, abovePx) + Math.max(0, barHeightPx) + Math.max(0, extraTailPx);
+    }
+
     static float topIn(@NonNull View view, @NonNull View above) {
         float top = 0f;
         for (View step = view; step != null && step != above; ) {
@@ -463,7 +469,9 @@ public final class ProfileCover {
 
         private final Map<Object, Runnable> undo = new LinkedHashMap<>();
         @Nullable private ProfileCoverPhoto photo;
-        @Nullable private ProfileTopFrost frost;
+        @Nullable private EdgeBlurView topBlur;
+        private int topAbove;
+        private float lastScrolled = Float.NaN;
         int[] lastTileSample = new int[0];
         int[] capturedTileSample = new int[0];
         int[] lastAvatarSample = new int[0];
@@ -533,14 +541,15 @@ public final class ProfileCover {
                 appBar.setBackground(photo);
                 undo.put(appBar, () -> appBar.setBackground(ownAppBarBg));
 
-                frost = new ProfileTopFrost(topBar, night);
                 Drawable ownBarBg = topBar.getBackground();
-                topBar.setBackground(frost);
+                topBar.setBackground(null);
                 undo.put(topBar, () -> topBar.setBackground(ownBarBg));
                 open();
+                ensureTopBlur();
             } else {
                 if (appBar.getBackground() != photo) appBar.setBackground(photo);
-                if (topBar.getBackground() != frost) topBar.setBackground(frost);
+                if (topBar.getBackground() != null) topBar.setBackground(null);
+                ensureTopBlur();
             }
             clear(header, 0);
             clear(topBar, 1);
@@ -573,7 +582,7 @@ public final class ProfileCover {
         private void clear(@NonNull View view, int skip) {
             if (view.getWidth() < root.getWidth() * 0.9f) return;
             Drawable background = view.getBackground();
-            if (skip == 0 && background != null && background != photo && background != frost) {
+            if (skip == 0 && background != null && background != photo) {
                 view.setBackground(null);
                 if (!undo.containsKey(view)) {
                     undo.put(view, () -> view.setBackground(background));
@@ -906,9 +915,61 @@ public final class ProfileCover {
             if (lastView == null || lastView.getHeight() <= 0) lastView = row;
             int[] at = new int[2];
             root.getLocationInWindow(at);
+            topAbove = Math.max(0, at[1]);
             float start = content.getY() + (topBarOver() ? topBar.getHeight() : 0f);
-            photo.place(at[1] + start, topIn(lastView, appBar) + lastView.getHeight() + PAST_BUTTONS_DP * density);
-            if (frost != null) frost.above(at[1]);
+            photo.place(topAbove + start, topIn(lastView, appBar) + lastView.getHeight() + PAST_BUTTONS_DP * density);
+            updateTopBlurLayout();
+        }
+
+        private void ensureTopBlur() {
+            int barIndex = root.indexOfChild(topBar);
+            if (barIndex <= 0) return;
+            if (topBlur == null) {
+                topBlur = new EdgeBlurView(root.getContext(), density, true);
+                topBlur.setDark(night);
+                topBlur.setBackgroundColorBehind(night ? Color.BLACK : Color.WHITE);
+                topBlur.setAlpha(0f);
+                topBlur.setVisibility(View.INVISIBLE);
+                topBlur.setExtent(-1);
+                topBlur.setElevation(Math.max(0f, topBar.getElevation() - 0.1f));
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Math.max(1, computeTopBlurHeight(topAbove, topBar.getHeight(), topBlur.getExtraTop())),
+                        Gravity.TOP
+                );
+                lp.topMargin = -topAbove;
+                root.addView(topBlur, barIndex, lp);
+                return;
+            }
+            if (topBlur.getParent() != root) {
+                if (topBlur.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) topBlur.getParent()).removeView(topBlur);
+                }
+                root.addView(topBlur, Math.max(0, barIndex));
+            } else if (root.indexOfChild(topBlur) != barIndex - 1) {
+                root.removeView(topBlur);
+                int nextBarIndex = root.indexOfChild(topBar);
+                if (nextBarIndex >= 0) {
+                    root.addView(topBlur, nextBarIndex);
+                }
+            }
+            updateTopBlurLayout();
+        }
+
+        private void updateTopBlurLayout() {
+            EdgeBlurView blur = topBlur;
+            if (blur == null || !(blur.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+            blur.syncLook();
+            blur.setDark(night);
+            blur.setBackgroundColorBehind(night ? Color.BLACK : Color.WHITE);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) blur.getLayoutParams();
+            int targetHeight = Math.max(1, computeTopBlurHeight(topAbove, topBar.getHeight(), blur.getExtraTop()));
+            int targetTopMargin = -topAbove;
+            if (lp.height != targetHeight || lp.topMargin != targetTopMargin) {
+                lp.height = targetHeight;
+                lp.topMargin = targetTopMargin;
+                blur.setLayoutParams(lp);
+            }
         }
 
         private boolean topBarOver() {
@@ -1110,13 +1171,23 @@ public final class ProfileCover {
 
         void frame() {
             if (!appBar.isAttachedToWindow() || !root.isShown()) return;
+            EdgeBlurView blur = topBlur;
+            if (blur == null) return;
             boolean over = topBarOver();
             float rest = over ? topBar.getHeight() : 0f;
             float scrolled = rest - appBar.getTop();
-            if (frost != null) {
-                frost.setOverContent(over);
-                frost.show(scrolled / (FROST_DP * density), scrolled);
-                frost.melt(MELT_DP * density);
+            float share = Math.max(0f, Math.min(1f, scrolled / (FROST_DP * density)));
+            int vis = share > 0f ? View.VISIBLE : View.INVISIBLE;
+            if (blur.getVisibility() != vis) blur.setVisibility(vis);
+            if (blur.getAlpha() != share) blur.setAlpha(share);
+            if (share > 0f) {
+                blur.syncLook();
+                if (Float.isNaN(lastScrolled) || scrolled != lastScrolled) {
+                    lastScrolled = scrolled;
+                    blur.invalidate();
+                }
+            } else {
+                lastScrolled = Float.NaN;
             }
         }
 
@@ -1127,9 +1198,15 @@ public final class ProfileCover {
                 all.get(i).run();
             }
             undo.clear();
-            if (frost != null) frost.release();
+            if (topBlur != null) {
+                if (topBlur.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) topBlur.getParent()).removeView(topBlur);
+                }
+                topBlur = null;
+            }
             photo = null;
-            frost = null;
+            topAbove = 0;
+            lastScrolled = Float.NaN;
             lastTileSample = new int[0];
             capturedTileSample = new int[0];
             lastAvatarSample = new int[0];

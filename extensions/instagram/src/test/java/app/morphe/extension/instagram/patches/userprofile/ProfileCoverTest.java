@@ -362,25 +362,10 @@ public class ProfileCoverTest {
     }
 
     @Test
-    public void topFrostSamplesDirectlyWhenOverContentAndRefreshesFasterOnScroll() {
-        RectF whole = new RectF(0f, -100f, 1080f, 150f);
-
-        RectF direct = ProfileTopFrost.sampleRect(true, whole);
-        assertEquals(whole.left, direct.left, 0.001f);
-        assertEquals(whole.top, direct.top, 0.001f);
-        assertEquals(whole.right, direct.right, 0.001f);
-        assertEquals(whole.bottom, direct.bottom, 0.001f);
-
-        RectF ambient = ProfileTopFrost.sampleRect(false, whole);
-        assertEquals(whole.bottom, ambient.top, 0.001f);
-        assertEquals(whole.bottom + whole.height(), ambient.bottom, 0.001f);
-
-        assertTrue(ProfileTopFrost.shouldRefresh(false, true, false, 0L));
-        assertTrue(ProfileTopFrost.shouldRefresh(true, false, false, 0L));
-        assertFalse(ProfileTopFrost.shouldRefresh(true, true, true, 16L));
-        assertTrue(ProfileTopFrost.shouldRefresh(true, true, true, 32L));
-        assertFalse(ProfileTopFrost.shouldRefresh(true, true, false, 100L));
-        assertTrue(ProfileTopFrost.shouldRefresh(true, true, false, 180L));
+    public void topBlurHeightSpansStatusBarHeaderAndFeatherTail() {
+        assertEquals(324, ProfileCover.computeTopBlurHeight(96, 144, 84));
+        assertEquals(228, ProfileCover.computeTopBlurHeight(0, 144, 84));
+        assertEquals(0, ProfileCover.computeTopBlurHeight(-10, -5, -1));
     }
 
     private static int countListener(ViewTreeObserver observer, String fieldName, Object target) throws Exception {

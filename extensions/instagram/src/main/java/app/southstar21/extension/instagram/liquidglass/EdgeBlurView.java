@@ -29,7 +29,7 @@ import app.southstar21.extension.shared.settings.Dims;
  * where something behind it changed, like {@link LiquidGlassDrawable} does for the pill.
  */
 @SuppressLint({"NewApi", "ViewConstructor"})
-final class EdgeBlurView extends View {
+public final class EdgeBlurView extends View {
     /** How far past the bar (or header) the effect fades out. */
     int extraTop;
     /** At the top of the screen: the effect is strongest at the view's top edge. */
@@ -115,7 +115,7 @@ final class EdgeBlurView extends View {
         this(context, density, false);
     }
 
-    EdgeBlurView(Context context, float density, boolean atTop) {
+    public EdgeBlurView(Context context, float density, boolean atTop) {
         super(context);
         this.atTop = atTop;
         this.density = density;
@@ -139,8 +139,13 @@ final class EdgeBlurView extends View {
      * Reads the look again if GlassLook changed since. A cheap int compare otherwise, so it's
      * done every frame. The bottom lip has no Frost of its own; it only watches Edge only.
      */
-    void syncLook() {
+    public void syncLook() {
         if (lookVersion != GlassLook.version()) readLook();
+    }
+
+    /** How far below the bar/header this band fades out, in px. */
+    public int getExtraTop() {
+        return extraTop;
     }
 
     /** Edge only is on. Call {@link #syncLook()} first: the flag is whatever was read then. */
@@ -223,7 +228,7 @@ final class EdgeBlurView extends View {
      * For the top variant: how far down from the top edge the effect reaches, when less than the
      * view's height (a header sliding away). The gradients are scaled to it rather than rebuilt.
      */
-    void setExtent(int extent) {
+    public void setExtent(int extent) {
         if (this.extent == extent) return;
         this.extent = extent;
         invalidate();
@@ -235,7 +240,7 @@ final class EdgeBlurView extends View {
     /** The color behind the recorded content (the window's), or 0 for plain black or white. */
     private int background;
 
-    void setBackgroundColorBehind(int color) {
+    public void setBackgroundColorBehind(int color) {
         background = color;
     }
 
@@ -282,7 +287,7 @@ final class EdgeBlurView extends View {
         }
     }
 
-    void setDark(boolean dark) {
+    public void setDark(boolean dark) {
         if (this.dark == dark) return;
         this.dark = dark;
         invalidate();
