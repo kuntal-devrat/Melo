@@ -16,6 +16,8 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Outline;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -79,6 +81,7 @@ public final class ProfileCover {
     static final String BAR_END = "right_action_bar_buttons";
     static final String PAGER = "profile_viewpager";
     static final String TILE = "image_button";
+    static final String CLIP_TILE = "preview_clip_thumbnail";
 
     static final int ROOM_DP = 92;
     static final int NAME_SP = 27;
@@ -440,6 +443,18 @@ public final class ProfileCover {
         int maxBottom = Math.max(0, barBottomPx) + Math.max(0, extraTailPx);
         int clampedBottom = Math.min(maxBottom, tabsTopInRoot);
         return Math.max(0, clampedBottom + safeAbove);
+    }
+
+    /**
+     * Returns true when a {@code ViewPager} child sits inside the visible viewport.
+     * Comparing {@code childLeft} against {@code 0} breaks when {@code NestableViewPager}
+     * keeps the active page at a non-zero offset (for example {@code -width}) with matching {@code scrollX}.
+     */
+    static boolean isCurrentPagerPage(int childLeft, int childWidth, int pagerScrollX, int pagerWidth) {
+        if (childWidth <= 0) return false;
+        int relativeLeft = childLeft - pagerScrollX;
+        int tolerance = Math.max(1, pagerWidth / 2);
+        return Math.abs(relativeLeft) < tolerance;
     }
 
     static float topIn(@NonNull View view, @NonNull View above) {
@@ -932,9 +947,15 @@ public final class ProfileCover {
                         TextView tv = (TextView) next;
                         ColorStateList color = tv.getTextColors();
                         ColorStateList compoundTint = tv.getCompoundDrawableTintList();
+                        Drawable[] rel = tv.getCompoundDrawablesRelative().clone();
+                        ColorFilter[] relFilters = captureColorFilters(rel);
+                        Drawable[] abs = tv.getCompoundDrawables().clone();
+                        ColorFilter[] absFilters = captureColorFilters(abs);
                         restore.add(() -> {
                             tv.setTextColor(color);
                             tv.setCompoundDrawableTintList(compoundTint);
+                            restoreColorFilters(rel, relFilters);
+                            restoreColorFilters(abs, absFilters);
                         });
                     } else if (next instanceof ImageView) {
                         ImageView iv = (ImageView) next;
@@ -972,10 +993,12 @@ public final class ProfileCover {
                     if (tv.getCurrentTextColor() != ink) {
                         tv.setTextColor(ink);
                     }
-                    if (hasTintableCompoundDrawable(tv)
-                            && (tv.getCompoundDrawableTintList() == null
-                            || tv.getCompoundDrawableTintList().getDefaultColor() != ink)) {
-                        tv.setCompoundDrawableTintList(inkList);
+                    if (hasTintableCompoundDrawable(tv)) {
+                        if (tv.getCompoundDrawableTintList() == null
+                                || tv.getCompoundDrawableTintList().getDefaultColor() != ink) {
+                            tv.setCompoundDrawableTintList(inkList);
+                        }
+                        tintCompoundDrawables(tv, ink);
                     }
                 } else if (next instanceof ImageView) {
                     ImageView iv = (ImageView) next;
@@ -1008,6 +1031,34 @@ public final class ProfileCover {
                 if (d != null && !(d instanceof BitmapDrawable)) return true;
             }
             return false;
+        }
+
+        private static ColorFilter[] captureColorFilters(@NonNull Drawable[] drawables) {
+            ColorFilter[] filters = new ColorFilter[drawables.length];
+            for (int i = 0; i < drawables.length; i++) {
+                if (drawables[i] != null) filters[i] = drawables[i].getColorFilter();
+            }
+            return filters;
+        }
+
+        private static void restoreColorFilters(@NonNull Drawable[] drawables, @NonNull ColorFilter[] filters) {
+            for (int i = 0; i < drawables.length; i++) {
+                if (drawables[i] != null) drawables[i].setColorFilter(filters[i]);
+            }
+        }
+
+        private static void tintCompoundDrawables(@NonNull TextView tv, int ink) {
+            PorterDuffColorFilter filter = new PorterDuffColorFilter(ink, PorterDuff.Mode.SRC_IN);
+            for (Drawable d : tv.getCompoundDrawablesRelative()) {
+                if (d != null && !(d instanceof BitmapDrawable)) {
+                    d.setColorFilter(filter);
+                }
+            }
+            for (Drawable d : tv.getCompoundDrawables()) {
+                if (d != null && !(d instanceof BitmapDrawable)) {
+                    d.setColorFilter(filter);
+                }
+            }
         }
 
         private void place() {
@@ -1258,17 +1309,46 @@ public final class ProfileCover {
             View pager = in(root, PAGER);
             if (!(pager instanceof ViewGroup)) return null;
             ViewGroup group = (ViewGroup) pager;
+            int scrollX = group.getScrollX();
+            int pagerWidth = group.getWidth();
+            ImageView clipFallback = null;
             for (int i = 0; i < group.getChildCount(); i++) {
                 View list = group.getChildAt(i);
-                if (list == null || list.getLeft() != 0 || !(list instanceof ViewGroup)
+                if (!(list instanceof ViewGroup)
+                        || !isCurrentPagerPage(list.getLeft(), list.getWidth(), scrollX, pagerWidth)
                         || list.canScrollVertically(-1)) {
                     continue;
                 }
-                View tile = in(list, TILE);
-                return tile instanceof ImageView && tile.getWidth() > 0 && tile.getHeight() > 0
-                        ? (ImageView) tile : null;
+                ImageView tile = findTileIn(list, TILE);
+                if (tile != null) return tile;
+                if (!tileCaptured && clipFallback == null) {
+                    clipFallback = findTileIn(list, CLIP_TILE);
+                }
+            }
+            if (clipFallback != null) return clipFallback;
+            // If the active tab isn't the posts grid (or ViewPager offset shifted), still check
+            // the posts grid RecyclerView (android:id/list) before settling on the blurred avatar.
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View list = group.getChildAt(i);
+                if (!(list instanceof ViewGroup)
+                        || list.getId() != android.R.id.list
+                        || list.canScrollVertically(-1)) {
+                    continue;
+                }
+                ImageView tile = findTileIn(list, TILE);
+                if (tile != null) return tile;
             }
             return null;
+        }
+
+        @Nullable
+        private static ImageView findTileIn(@NonNull View container, @NonNull String idName) {
+            View tile = in(container, idName);
+            return tile instanceof ImageView
+                    && tile.getVisibility() == View.VISIBLE
+                    && tile.getWidth() > 0
+                    && tile.getHeight() > 0
+                    ? (ImageView) tile : null;
         }
 
         void frame() {

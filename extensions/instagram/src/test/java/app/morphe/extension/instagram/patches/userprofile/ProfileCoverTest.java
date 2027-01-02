@@ -418,6 +418,21 @@ public class ProfileCoverTest {
         assertEquals(0, lightScrim[5] >>> 24);
     }
 
+    @Test
+    public void currentPagerPageRespectsNonZeroScrollX() {
+        // Default profile: Grid sits at left=0 with scrollX=0.
+        assertTrue(ProfileCover.isCurrentPagerPage(0, 1080, 0, 1080));
+        assertFalse(ProfileCover.isCurrentPagerPage(1080, 1080, 0, 1080));
+
+        // Memezar / NestableViewPager: Grid sits at left=-1080 with scrollX=-1080,
+        // while Reels shimmer sits off-screen at left=0.
+        assertTrue(ProfileCover.isCurrentPagerPage(-1080, 1080, -1080, 1080));
+        assertFalse(ProfileCover.isCurrentPagerPage(0, 1080, -1080, 1080));
+
+        // Unlaid-out zero-width child never matches.
+        assertFalse(ProfileCover.isCurrentPagerPage(0, 0, 0, 1080));
+    }
+
     private static int countListener(ViewTreeObserver observer, String fieldName, Object target) throws Exception {
         Field field = ViewTreeObserver.class.getDeclaredField(fieldName);
         field.setAccessible(true);
